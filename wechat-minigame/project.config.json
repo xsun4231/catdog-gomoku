@@ -1,0 +1,14 @@
+{
+  "description": "猫狗五子棋 · 微信小游戏。appid 是占位，导入微信开发者工具时换成自己的小游戏 AppID（或选测试号）",
+  "projectname": "catdog-gomoku-wechat",
+  "appid": "touristappid",
+  "compileType": "game",
+  "libVersion": "3.0.0",
+  "setting": {
+    "es6": true,
+    "enhance": true,
+    "postcss": false,
+    "minified": true,
+    "urlCheck": true
+  }
+}
