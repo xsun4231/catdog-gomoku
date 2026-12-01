@@ -32,7 +32,7 @@ python build_xhs.py 1.0.2
 python build_minigames.py
 ```
 
-- 微信：微信开发者工具 → 导入项目 → 选 `wechat-minigame/`，AppID 填自己的小游戏 AppID（`project.config.json` 里的 `touristappid` 是占位）。
+- 微信：微信开发者工具 → 导入项目 → 选 `wechat-minigame/`，`project.config.json` 里已经填了本人账号下的小游戏 AppID。
 - 抖音：抖音开发者工具 → 导入项目 → 选 `douyin-minigame/`，AppID 填自己的小游戏 AppID（`project.config.json` 里的 `testAppId` 是占位）。
 
 不用开发者工具也能先检查：
