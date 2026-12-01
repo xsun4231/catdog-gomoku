@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>猫狗五子棋</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { height: 100%; overflow: hidden; }
+    body {
+      background: #fdf0e0;
+      background: linear-gradient(#fff6e8, #fde0cc);
+      color: #6b4a3a;
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      -webkit-font-smoothing: antialiased;
+      -webkit-tap-highlight-color: transparent;
+      -webkit-touch-callout: none;
+      -webkit-user-select: none;
+      user-select: none;
+    }
+    #game { position: absolute; left: 0; top: 0; display: block; touch-action: none; }
+    /* JS 运行前就能看到的首屏：标题、玩法和棋盘占位；游戏画出第一帧后隐藏 */
+    #intro {
+      position: absolute; left: 0; top: 0; width: 100%; height: 100%;
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      padding: 24px 16px;
+      padding-top: 24px;
+      padding-top: calc(24px + var(--safe-area-inset-top, env(safe-area-inset-top, 0px)));
+      text-align: center;
+    }
+    #intro h1 { font-size: 26px; font-weight: bold; margin-bottom: 8px; }
+    #intro p { font-size: 14px; color: #8a6a55; line-height: 1.6; }
+    #intro .board {
+      width: 82vw; height: 82vw; max-width: 420px; max-height: 420px;
+      margin: 20px 0 14px; border-radius: 18px;
+      background: #a9d17b;
+      box-shadow: 0 6px 18px rgba(70, 110, 40, 0.3);
+    }
+    #intro.hidden { display: none; }
+  </style>
+</head>
+<body>
+  <canvas id="game" aria-label="猫狗五子棋棋盘"></canvas>
+  <div id="intro">
+    <h1>猫狗五子棋</h1>
+    <p>你执黑猫，和白狗轮流落子，先连成五只就赢。</p>
+    <div class="board" aria-busy="true"></div>
+    <p id="startup-status" role="status">正在准备棋盘…若长时间没有出现，请退出后重新打开。</p>
+  </div>
+  <script defer src="./pets.js"></script>
+  <script defer src="./sfx.js"></script>
+  <script defer src="./game-core.js"></script>
+  <script defer src="./app.js"></script>
+</body>
+</html>

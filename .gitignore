@@ -1,0 +1,33 @@
+# 打包产物（用 python build_xhs.py <版本号> 重新生成）
+release/*.zip
+release/preview-qr-*.png
+dist/
+build/
+*.zip
+
+# 依赖
+node_modules/
+
+# 密钥 / 凭证 / 本地配置
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+*.keystore
+credentials*.json
+secrets*.json
+*token*.json
+.redapp/
+.claude/settings.local.json
+
+# 系统与编辑器
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+__pycache__/
+*.pyc
+*.log

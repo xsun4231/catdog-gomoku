@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>猫狗五子棋</title>
+<style>html,body{margin:0;height:100%;background:#fdf0e0;overflow:hidden;touch-action:none;-webkit-user-select:none;user-select:none}canvas{display:block}</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script src="pets.js?v=13"></script>
+<script src="sfx.js?v=11"></script>
+<script src="game-core.js?v=8"></script>
+<script>
+'use strict';
+// 网页版的平台适配
+(function () {
+  const cv = document.getElementById('c');
+  const game = createCatDogGomoku({
+    canvas: cv, ctx: cv.getContext('2d'),
+    now: () => performance.now(),
+    size: () => ({ w: innerWidth, h: innerHeight, dpr: window.devicePixelRatio || 1 }),
+    safeTop: () => 0,
+    store: { get: k => localStorage.getItem(k), set: (k, v) => localStorage.setItem(k, v) },
+    makeCanvas: () => document.createElement('canvas'),
+    raf: fn => requestAnimationFrame(fn),
+    exit: () => { if (history.length > 1) history.back(); },
+    onResize: (W, H) => { cv.style.width = W + 'px'; cv.style.height = H + 'px'; },
+    PetArt, Sfx,
+  });
+  cv.addEventListener('pointerdown', e => { if (e.button > 0) return; game.onPress(e.clientX, e.clientY, e.pointerId); });
+  cv.addEventListener('pointerup', e => game.onRelease(e.clientX, e.clientY, e.pointerType !== 'mouse', e.pointerId));
+  cv.addEventListener('pointermove', e => { game.onMove(e.clientX, e.clientY, e.pointerId); if (e.pointerType === 'mouse') game.onHover(e.clientX, e.clientY); });
+  ['pointercancel', 'pointerleave'].forEach(n => cv.addEventListener(n, e => game.onCancel(e.pointerId)));
+  cv.addEventListener('wheel', e => { e.preventDefault(); game.onWheel(e.clientX, e.clientY, e.deltaY); }, { passive: false });
+  window.addEventListener('resize', game.layout);
+})();
+</script>
+</body>
+</html>

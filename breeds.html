@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>猫狗棋子图鉴</title>
+<style>
+  body{margin:0;background:#faf6ef;font-family:"PingFang SC","Microsoft YaHei",sans-serif;color:#5a4636}
+  h1{font-size:22px;margin:20px 20px 4px}
+  p{margin:0 20px 12px;color:#9a8574;font-size:13px}
+  canvas{display:block;margin:0 auto 24px}
+</style>
+</head>
+<body>
+<h1>猫狗五子棋 · 棋子图鉴</h1>
+<p>连几子就变成哪个品种：从左到右是连 1~5 子，身体越连越长，表情从打盹到开心。每方两套阵容，游戏里点图例切换。</p>
+<canvas id="c"></canvas>
+<script src="pets.js?v=13"></script>
+<script>
+const c = document.getElementById('c').getContext('2d');
+const cv = c.canvas, dpr = window.devicePixelRatio || 1;
+const sides = [
+  ['猫方 · 黑色系', PetArt.CAT, PetArt.CAT_BREEDS],
+  ['狗方 · 白色系', PetArt.DOG, PetArt.DOG_BREEDS],
+];
+const W = 980, colX = 150, colW = 166, rowH = 136, R = 28;
+const H = sides.reduce((h, s) => h + 56 + PetArt.LINEUPS[s[1]].length * rowH, 20) + 260;
+cv.width = W * dpr; cv.height = H * dpr; cv.style.width = W + 'px'; cv.style.maxWidth = '100%'; cv.style.height = 'auto';
+function render(t) {
+  c.setTransform(dpr, 0, 0, dpr, 0, 0);
+  c.fillStyle = '#faf6ef'; c.fillRect(0, 0, W, H);
+  let y = 10;
+  for (const [title, kind, list] of sides) {
+    c.fillStyle = '#5a4636'; c.font = 'bold 20px sans-serif'; c.textBaseline = 'middle'; c.textAlign = 'left';
+    c.fillText(title, 20, y + 22);
+    c.font = '13px sans-serif'; c.fillStyle = '#9a8574'; c.textAlign = 'center';
+    for (let k = 1; k <= 5; k++) c.fillText('连 ' + k + ' 子', colX + (k - 0.5) * colW, y + 22);
+    y += 44;
+    PetArt.LINEUPS[kind].forEach((lu, i) => {
+      c.fillStyle = i % 2 ? '#f3ede4' : '#fffdf9';
+      c.beginPath(); c.roundRect ? c.roundRect(12, y, W - 24, rowH - 8, 12) : c.rect(12, y, W - 24, rowH - 8); c.fill();
+      c.textAlign = 'left'; c.fillStyle = '#5a4636'; c.font = 'bold 16px sans-serif'; c.fillText(lu.name, 26, y + 56);
+      lu.breeds.forEach((bi, k0) => {
+        const k = k0 + 1, b = list[bi], cx = colX + (k - 0.5) * colW;
+        c.fillStyle = '#f2d9ad'; c.beginPath(); c.arc(cx, y + 46, 38, 0, Math.PI * 2); c.fill();
+        PetArt.draw(c, cx - 4, y + 44, R, kind, bi, k, { t: t + i * 300 + k * 90 });
+        c.textAlign = 'center'; c.fillStyle = '#5a4636'; c.font = 'bold 13px sans-serif'; c.fillText(b.name, cx, y + 98);
+        c.fillStyle = '#a08c7a'; c.font = '11px sans-serif'; c.fillText(b.tip, cx, y + 116);
+      });
+      y += rowH;
+    });
+    y += 12;
+  }
+  // 结算动画：每方两套阵容的“连 5 子”品种
+  c.fillStyle = '#5a4636'; c.font = 'bold 20px sans-serif'; c.textAlign = 'left'; c.fillText('结算动画', 20, y + 22);
+  y += 44;
+  c.fillStyle = '#fffdf9'; c.beginPath(); c.roundRect ? c.roundRect(12, y, W - 24, 200, 12) : c.rect(12, y, W - 24, 200); c.fill();
+  [[PetArt.CAT, 0], [PetArt.CAT, 1], [PetArt.DOG, 0], [PetArt.DOG, 1]].forEach(([kind, lu], i) => {
+    const cx = 130 + i * 240, bi = PetArt.breedForTier(kind, lu, 5);
+    if (kind === PetArt.CAT) PetArt.drawCatLick(c, cx, y + 95, 52, bi, t + i * 400);
+    else PetArt.drawDogSleep(c, cx - 10, y + 100, 46, bi, t + i * 400);
+    c.textAlign = 'center'; c.fillStyle = '#a08c7a'; c.font = '12px sans-serif';
+    c.fillText((kind === PetArt.CAT ? '猫赢：舔爪子 · ' : '狗赢：四脚朝天睡 · ') + (kind === PetArt.CAT ? PetArt.CAT_BREEDS : PetArt.DOG_BREEDS)[bi].name, cx, y + 182);
+  });
+  requestAnimationFrame(render);
+}
+requestAnimationFrame(render);
+</script>
+</body>
+</html>
