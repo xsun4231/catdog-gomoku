@@ -1,7 +1,7 @@
 {
-  "description": "猫狗五子棋 · 微信小游戏。appid 是占位，导入微信开发者工具时换成自己的小游戏 AppID（或选测试号）",
+  "description": "猫狗五子棋 · 微信小游戏。appid 是本人账号下的小游戏 AppID",
   "projectname": "catdog-gomoku-wechat",
-  "appid": "touristappid",
+  "appid": "wxb79c4e5d05a9fb2b",
   "compileType": "game",
   "libVersion": "3.0.0",
   "setting": {
@@ -9,6 +9,29 @@
     "enhance": true,
     "postcss": false,
     "minified": true,
-    "urlCheck": true
-  }
+    "urlCheck": true,
+    "compileWorklet": false,
+    "uglifyFileName": false,
+    "uploadWithSourceMap": true,
+    "packNpmManually": false,
+    "packNpmRelationList": [],
+    "minifyWXSS": true,
+    "minifyWXML": true,
+    "localPlugins": false,
+    "disableUseStrict": false,
+    "useCompilerPlugins": false,
+    "condition": false,
+    "babelSetting": {
+      "ignore": [],
+      "disablePlugins": [],
+      "outputPath": ""
+    }
+  },
+  "simulatorPluginLibVersion": {},
+  "packOptions": {
+    "ignore": [],
+    "include": []
+  },
+  "isGameTourist": false,
+  "editorSetting": {}
 }

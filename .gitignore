@@ -31,3 +31,6 @@ desktop.ini
 __pycache__/
 *.pyc
 *.log
+
+# 开发者工具的本机私有配置
+project.private.config.json
