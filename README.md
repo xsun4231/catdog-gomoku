@@ -5,6 +5,8 @@
 ## 目录
 
 - `game-core.js` / `pets.js` / `sfx.js`：共用的游戏逻辑、宠物绘制和音效
+- `art/`：游戏用的美术素材（Gemini 出图后抠图压缩），由 `python tools/prep_art.py` 从 `imgs/` 里的原图生成；`imgs/` 不入库。图片没加载出来时，游戏退回代码画的版本
+- `Gemini美术提示词.txt`：出这些图用的提示词
 - `catdog-gomoku.html` / `breeds.html`：浏览器里直接打开的网页版和品种一览
 - `xhs-minitool/`：小红书小工具的页面（`index.html`、`app.js`，其余三个 js 由打包脚本从根目录复制）
 - `minigame/main.js`：微信 / 抖音小游戏共用的平台适配（画布、触摸、存储、音频、振动、胶囊按钮避让）
@@ -26,7 +28,7 @@ python build_xhs.py 1.0.2
 
 ## 微信 / 抖音小游戏
 
-三个平台共用根目录的 `game-core.js` / `pets.js` / `sfx.js`，两个小游戏工程再共用 `minigame/main.js`，各自只有一个两行的 `game.js`。改了共用代码后同步一次：
+三个平台共用根目录的 `game-core.js` / `pets.js` / `sfx.js`，两个小游戏工程再共用 `minigame/main.js`，各自只有一个两行的 `game.js`。改了共用代码或 `art/` 后同步一次（会把 `art/` 也复制进两个工程）：
 
 ```
 python build_minigames.py

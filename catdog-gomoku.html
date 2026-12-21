@@ -10,7 +10,7 @@
 <canvas id="c"></canvas>
 <script src="pets.js?v=13"></script>
 <script src="sfx.js?v=11"></script>
-<script src="game-core.js?v=8"></script>
+<script src="game-core.js?v=9"></script>
 <script>
 'use strict';
 // 网页版的平台适配
@@ -23,6 +23,7 @@
     safeTop: () => 0,
     store: { get: k => localStorage.getItem(k), set: (k, v) => localStorage.setItem(k, v) },
     makeCanvas: () => document.createElement('canvas'),
+    loadImage: (src, done) => { const im = new Image(); im.onload = done; im.src = src; return im; },
     raf: fn => requestAnimationFrame(fn),
     exit: () => { if (history.length > 1) history.back(); },
     onResize: (W, H) => { cv.style.width = W + 'px'; cv.style.height = H + 'px'; },

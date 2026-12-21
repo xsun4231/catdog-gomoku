@@ -14,4 +14,5 @@ for t in TARGETS:
     os.makedirs(dst, exist_ok=True)
     for f in SHARED:
         shutil.copyfile(os.path.join(ROOT, f), os.path.join(dst, os.path.basename(f)))
+    shutil.copytree(os.path.join(ROOT, 'art'), os.path.join(ROOT, t, 'art'), dirs_exist_ok=True, ignore=shutil.ignore_patterns('*.json'))
     print(dst)
