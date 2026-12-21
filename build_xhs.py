@@ -14,6 +14,7 @@ ALLOWED = {'.html', '.css', '.js', '.png', '.jpg', '.jpeg', '.gif', '.webp', '.s
 version = sys.argv[1] if len(sys.argv) > 1 else '1.0.0'
 for f in SHARED:
     shutil.copyfile(os.path.join(ROOT, f), os.path.join(SRC, f))
+shutil.copytree(os.path.join(ROOT, 'art'), os.path.join(SRC, 'art'), dirs_exist_ok=True, ignore=shutil.ignore_patterns('*.json'))
 
 os.makedirs(OUT, exist_ok=True)
 zpath = os.path.join(OUT, 'catdog-gomoku-%s.zip' % version)

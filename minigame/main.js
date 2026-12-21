@@ -68,6 +68,7 @@ module.exports = function bootMiniGame(api) {
     ctx: canvas.getContext('2d'),
     now, size, safeTop, store, raf, haptic,
     makeCanvas: () => api.createCanvas(),
+    loadImage: (src, done) => { const im = has('createImage') ? api.createImage() : canvas.createImage(); im.onload = done; im.src = src; return im; },
     // 不传 exit：关闭由右上角胶囊按钮负责，所以不画返回键
     PetArt, Sfx,
   });

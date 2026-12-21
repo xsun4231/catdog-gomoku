@@ -102,6 +102,7 @@
       safeTop: function () { return topInset; },
       store: store,
       makeCanvas: function () { return document.createElement('canvas'); },
+      loadImage: function (src, done) { var im = new Image(); im.onload = done; im.src = src; return im; },
       raf: function (fn) { window.requestAnimationFrame(fn); },
       // 小工具没有“退出”接口，关闭由容器自己的按钮负责，所以不画返回键
       onResize: function (W, H) { canvas.style.width = W + 'px'; canvas.style.height = H + 'px'; },
