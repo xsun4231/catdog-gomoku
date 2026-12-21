@@ -1,0 +1,9 @@
+{
+  "projectname": "catdog-gomoku-douyin",
+  "appid": "testAppId",
+  "setting": {
+    "es6": true,
+    "minified": true,
+    "urlCheck": true
+  }
+}

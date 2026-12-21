@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>小游戏工程 · 浏览器预览</title>
+<style>html,body{margin:0;height:100%;overflow:hidden;background:#222;touch-action:none}canvas{display:block;width:100vw;height:100vh}</style>
+</head>
+<body>
+<!--
+  在浏览器里跑小游戏工程（wechat-minigame/ 或 douyin-minigame/）：用 DOM 画布假装 wx / tt。
+  先在项目根目录起一个静态服务：python -m http.server 8765
+  再打开 http://localhost:8765/tests/minigame-shim.html?p=wechat （或 ?p=douyin）
+  只用来快速看画面和点一点，不能代替开发者工具和真机。
+-->
+<script>
+'use strict';
+(function () {
+  const platform = new URLSearchParams(location.search).get('p') === 'douyin' ? 'douyin' : 'wechat';
+  const base = '../' + platform + '-minigame/';
+  let first = true;
+  const listen = (name, map) => fn => window.addEventListener(name, e => {
+    fn({ changedTouches: [{ identifier: e.pointerId, clientX: e.clientX, clientY: e.clientY }] });
+  });
+  const api = {
+    createCanvas() {
+      const c = document.createElement('canvas');
+      if (first) { first = false; document.body.appendChild(c); }
+      return c;
+    },
+    getSystemInfoSync: () => ({ windowWidth: innerWidth, windowHeight: innerHeight, pixelRatio: devicePixelRatio || 1, statusBarHeight: 24 }),
+    getMenuButtonBoundingClientRect: () => ({ top: 28, bottom: 60, left: innerWidth - 97, right: innerWidth - 10, width: 87, height: 32 }),
+    getStorageSync: k => localStorage.getItem('shim-' + platform + '-' + k) || '',
+    setStorageSync: (k, v) => localStorage.setItem('shim-' + platform + '-' + k, v),
+    vibrateShort() { },
+    onTouchStart: listen('pointerdown'), onTouchMove: listen('pointermove'),
+    onTouchEnd: listen('pointerup'), onTouchCancel: listen('pointercancel'),
+    onWindowResize(fn) { window.addEventListener('resize', fn); },
+    onShow() { }, showShareMenu() { }, onShareAppMessage() { },
+  };
+  const makeAudio = () => new (window.AudioContext || window.webkitAudioContext)();
+  if (platform === 'wechat') { api.createWebAudioContext = makeAudio; window.wx = api; }
+  else { api.getAudioContext = makeAudio; window.tt = api; }
+
+  // 极简 CommonJS：同步读文件再执行
+  const cache = {};
+  function load(url) {
+    if (cache[url]) return cache[url].exports;
+    const xhr = new XMLHttpRequest(); xhr.open('GET', url, false); xhr.send();
+    if (xhr.status !== 200) throw new Error('读不到 ' + url);
+    const module = cache[url] = { exports: {} }, dir = url.slice(0, url.lastIndexOf('/') + 1);
+    new Function('module', 'exports', 'require', xhr.responseText + '\n//# sourceURL=' + url)(module, module.exports, p => load(new URL(p, new URL(dir, location.href)).href));
+    return module.exports;
+  }
+  load(new URL(base + 'game.js', location.href).href);
+  // 画一个假的胶囊按钮，方便看标题和按钮有没有避开
+  const cap = document.createElement('div');
+  cap.style.cssText = 'position:fixed;top:28px;right:10px;width:87px;height:32px;border-radius:16px;background:rgba(0,0,0,.25);border:1px solid rgba(255,255,255,.5);pointer-events:none';
+  document.body.appendChild(cap);
+})();
+</script>
+</body>
+</html>

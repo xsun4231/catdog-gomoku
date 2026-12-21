@@ -1,16 +1,18 @@
 // 猫狗五子棋 · 音效（全部用 Web Audio 实时合成，不需要音频文件）
-// 网页用 AudioContext，微信小游戏用 wx.createWebAudioContext。
+// 网页用 AudioContext，微信小游戏用 wx.createWebAudioContext；其他平台用 Sfx.useContext(fn) 传入。
 // 用法：Sfx.unlock()（在第一次触摸里调用）→ Sfx.place(kind, tier) / Sfx.tierUp(tier) / Sfx.win(kind, delay)；Sfx.setMuted(true/false) 静音
 (function (root) {
   const CAT = 1, DOG = 2;
   // 全部是“啵”“叮”一类的可爱音效，没有猫狗叫声
   const isWx = typeof wx !== 'undefined' && typeof wx.createCanvas === 'function';
   let ctx = null, master = null, noiseBuf = null;
+  let factory = null; // 平台自己提供音频上下文（抖音小游戏等），见 useContext
 
   function ensure() {
     if (ctx) { if (ctx.state === 'suspended' && ctx.resume) ctx.resume(); return ctx; }
     try {
-      if (isWx) ctx = wx.createWebAudioContext ? wx.createWebAudioContext() : null;
+      if (factory) ctx = factory();
+      else if (isWx) ctx = wx.createWebAudioContext ? wx.createWebAudioContext() : null;
       else { const AC = root.AudioContext || root.webkitAudioContext; ctx = AC ? new AC() : null; }
     } catch (e) { ctx = null; }
     if (!ctx) return null;
@@ -79,6 +81,8 @@
       if (master && ctx) { try { master.gain.setValueAtTime(muted ? 0 : 0.6, ctx.currentTime); } catch (e) { master.gain.value = muted ? 0 : 0.6; } }
     },
     isMuted() { return muted; },
+    // 小游戏平台适配：传入一个返回 WebAudio 上下文的函数（要在第一次发声前调用）
+    useContext(fn) { factory = fn; },
     unlock() {
       if (!ensure()) return;
       if (greetPending) { greetPending = false; const go = () => playGreet(0.05); ctx.resume ? Promise.resolve(ctx.resume()).then(go, go) : go(); }

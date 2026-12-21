@@ -31,3 +31,10 @@ desktop.ini
 __pycache__/
 *.pyc
 *.log
+
+# 开发者工具的本机私有配置
+project.private.config.json
+
+# Gemini 原图（太大，不入库；处理后的素材在 art/）
+imgs/
+release/preview-gemini-*
