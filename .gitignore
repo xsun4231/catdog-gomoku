@@ -37,4 +37,4 @@ project.private.config.json
 
 # Gemini 原图（太大，不入库；处理后的素材在 art/）
 imgs/
-release/preview-*.mp4
+release/preview-gemini-*
