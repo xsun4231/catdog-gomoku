@@ -1,0 +1,25 @@
+{
+  "AppID": "",
+  "CardAppID": "",
+  "PlanName": "信息流推荐 - 猫狗五子棋",
+  "TemplateType": 5,
+  "TemplateStyleType": 6,
+  "DataFetchMode": "dynamic",
+  "CardBackgroundUrl": "",
+  "BgMusicUrl": "https://p9-dy.byteimg.com/obj/592c0008939ecf3a46bc",
+  "Button": "来下一盘",
+  "RecommendReasonPrefix": "和白狗",
+  "RecommendReasonSuffix": "下五子棋",
+  "PrimaryColor": "#3a8a54",
+  "ContentInfoList": [
+    {
+      "PageIndex": "pages/index/index",
+      "PageURL": ""
+    }
+  ],
+  "BgmConfig": {
+    "auto_play": true,
+    "landing_behavior": "pause",
+    "bgm_ducking_volume": 0.2
+  }
+}

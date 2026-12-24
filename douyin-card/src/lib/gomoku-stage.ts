@@ -1,0 +1,103 @@
+import Taro from '@tarojs/taro'
+import { ART } from '@/game/art'
+import { createCatDogGomoku } from '@/game/game-core.js'
+import { PetArt } from '@/game/pets.js'
+import { Sfx } from '@/game/sfx.js'
+import { createClipSound } from '@/lib/clip-sound'
+import { saveMoves, type Move } from '@/lib/handoff'
+
+type CanvasNode = {
+  width: number
+  height: number
+  getContext(type: '2d'): CanvasRenderingContext2D | null
+  createImage(): HTMLImageElement
+  requestAnimationFrame?: (fn: () => void) => number
+}
+
+export type Surface = { canvas: CanvasNode; ctx: CanvasRenderingContext2D; width: number; height: number }
+
+type Game = {
+  onPress(x: number, y: number, id: number): void
+  onMove(x: number, y: number, id: number): void
+  onRelease(x: number, y: number, isTouch: boolean, id: number): void
+  onCancel(id: number): void
+  layout(): void
+  suspend(): void
+  resume(surface?: { canvas: CanvasNode; ctx: CanvasRenderingContext2D }): void
+}
+
+const store = {
+  get(key: string): string | null {
+    const value = Taro.getStorageSync(key) as unknown
+    return value === '' || value === null || value === undefined ? null : String(value)
+  },
+  set(key: string, value: string) {
+    Taro.setStorageSync(key, value)
+  },
+}
+
+/**
+ * 把共用的游戏核心（仓库根目录 game-core.js）放进落地页的画布里：
+ * 接上图片、存储、声音、振动和帧循环，并在页面隐藏时整局暂停、回来接着下。
+ */
+export function createStage(first: Surface, options: { moves: Move[]; safeTop: () => number }) {
+  let surface = first
+  let hiddenSince = 0
+  let hiddenTotal = 0
+  const startedAt = Date.now()
+  const hasWebAudio = typeof AudioContext === 'function'
+  const clips = hasWebAudio ? null : createClipSound()
+  // 改个名字再调用：叫 use 开头会被检查当成 React Hook
+  const { useContext: provideAudio } = Sfx
+  if (hasWebAudio) provideAudio(() => new AudioContext())
+
+  const game: Game = createCatDogGomoku({
+    canvas: surface.canvas,
+    ctx: surface.ctx,
+    artBase: '',
+    PetArt,
+    Sfx: clips ?? Sfx,
+    store,
+    safeTop: options.safeTop,
+    moves: options.moves,
+    onChange: saveMoves,
+    // 隐藏的时间不算进动画和倒计时
+    now: () => (hiddenSince || Date.now()) - startedAt - hiddenTotal,
+    size: () => ({ w: surface.width, h: surface.height, dpr: Taro.getSystemInfoSync().pixelRatio || 2 }),
+    raf: (fn: () => void) => {
+      if (typeof surface.canvas.requestAnimationFrame === 'function') surface.canvas.requestAnimationFrame(fn)
+      else setTimeout(fn, 16)
+    },
+    loadImage: (name: string, done: () => void) => {
+      if (!ART[name]) return null
+      const image = surface.canvas.createImage()
+      image.onload = done
+      image.onerror = (error) => console.warn('[catdog-gomoku] image failed', name, error)
+      image.src = ART[name]
+      return image
+    },
+    haptic: (kind: string) => {
+      Promise.resolve(Taro.vibrateShort({ type: kind === 'win' ? 'medium' : 'light' })).catch(() => undefined)
+    },
+  })
+
+  return {
+    game,
+    hide() {
+      if (hiddenSince) return
+      game.suspend()
+      clips?.stopAll()
+      hiddenSince = Date.now()
+    },
+    show(next: Surface) {
+      if (hiddenSince) hiddenTotal += Date.now() - hiddenSince
+      hiddenSince = 0
+      surface = next
+      game.resume({ canvas: next.canvas, ctx: next.ctx })
+    },
+    destroy() {
+      game.suspend()
+      clips?.destroy()
+    },
+  }
+}
