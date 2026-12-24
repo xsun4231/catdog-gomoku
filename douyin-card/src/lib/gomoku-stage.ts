@@ -65,7 +65,7 @@ export function createStage(first: Surface, options: Opening & { safeTop: () => 
     undoLeft: options.undoLeft,
     startLevel: options.level,
     onChange: (moves: number[][], winner: number, state: { opening: number; undoLeft: number }) =>
-      saveGame(moves, winner, { ...state, level: options.level }),
+      saveGame(moves, winner, { ...state, level: options.level, from: options.from }),
     // 隐藏的时间不算进动画和倒计时
     now: () => (hiddenSince || Date.now()) - startedAt - hiddenTotal,
     size: () => ({ w: surface.width, h: surface.height, dpr: Taro.getSystemInfoSync().pixelRatio || 2 }),

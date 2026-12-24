@@ -22,8 +22,8 @@ export function parseCardMoves(raw: string | undefined): Move[] {
   return cells.map((v) => [(v % CARD_SIZE) + OFFSET, Math.floor(v / CARD_SIZE) + OFFSET])
 }
 
-/** 一局棋接着下要知道的：opening 是开局自动摆好的手数，不算玩家下的；undoLeft 是还能悔几次 */
-type Progress = { opening: number; undoLeft?: number; level: number }
+/** 一局棋接着下要知道的：opening 是开局自动摆好的手数，不算玩家下的；undoLeft 是还能悔几次，from 是卡片带来的棋谱原文 */
+type Progress = { opening: number; undoLeft?: number; level: number; from?: string }
 export type Opening = Progress & { moves: Move[] }
 
 /** 没下完的棋存在本机，下次进来接着下；下完或重开就清掉，下完的另外记一份 */
@@ -57,31 +57,38 @@ const toCount = (value: unknown, max: number): number | undefined => {
   return typeof n === 'number' && Number.isInteger(n) && n >= 0 ? Math.min(max, n) : undefined
 }
 
-function readSaved(): { moves: Move[]; opening: number; undoLeft?: number; level?: number } {
+function readSaved(): Omit<Opening, 'level'> & { level?: number } {
   const raw = read(SAVE_KEY)
   // 早先的版本只存了一串棋谱
   const saved = (Array.isArray(raw) ? { moves: raw } : raw || {}) as Record<string, unknown>
   const moves = toMoves(saved.moves)
-  return { moves, opening: toCount(saved.opening, moves.length) ?? 0, undoLeft: toCount(saved.undoLeft, 3), level: toCount(saved.level, CARD_TOP_LEVEL) }
+  return {
+    moves,
+    opening: toCount(saved.opening, moves.length) ?? 0,
+    undoLeft: toCount(saved.undoLeft, 3),
+    level: toCount(saved.level, CARD_TOP_LEVEL),
+    from: typeof saved.from === 'string' ? saved.from : undefined,
+  }
 }
 
 const continues = (long: Move[], start: Move[]) => long.length >= start.length && start.every(([x, y], i) => long[i][0] === x && long[i][1] === y)
 
 /**
  * 决定从哪一步开始：
- * - 从卡片进来，就接着卡片上那一局；如果这一局上次已经在大棋盘多下了几手，用下得更远的那份；已经下完了就直接看结果
  * - 直接打开，就接着上次没下完的
+ * - 从卡片进来、卡片上没有新的变化（棋谱和上次带来的一样），也接着上次的：在这边悔过棋、下完又开了新局都算数
+ * - 卡片上这一局玩家还没下，或者已经在这边下完了，而这边有一局没下完的，就接这边的，免得把它盖掉
+ * - 其余的接着卡片上那一局；已经下完了就直接看结果
  * level 是卡片上白狗的级别，大棋盘还没有自己的难度记录时从这一级开始
  */
 export function openingOf(params: { m?: string; lv?: string }): Opening {
   const card = parseCardMoves(params.m)
-  const saved = readSaved()
-  const level = toCount(params.lv, CARD_TOP_LEVEL) ?? saved.level ?? 0
-  if (!card.length) {
-    if (!saved.moves.length) return { moves: [], opening: 0, level }
-    return { moves: saved.moves, opening: saved.opening, undoLeft: saved.undoLeft, level }
-  }
-  if (continues(saved.moves, card)) return { moves: saved.moves, opening: CARD_OPENING, undoLeft: saved.undoLeft, level }
+  const { level: savedLevel, ...saved } = readSaved()
+  const level = toCount(params.lv, CARD_TOP_LEVEL) ?? savedLevel ?? 0
   const done = toMoves(read(DONE_KEY))
-  return { moves: continues(done, card) ? done : card, opening: CARD_OPENING, level }
+  const finished = continues(done, card)
+  const unfinished = saved.moves.length > saved.opening
+  const same = saved.moves.length > 0 && (saved.from === params.m || continues(saved.moves, card))
+  if (!card.length || same || (unfinished && (finished || card.length <= CARD_OPENING))) return { ...saved, level }
+  return { moves: finished ? done : card, opening: CARD_OPENING, level, from: params.m }
 }

@@ -165,6 +165,11 @@
   white-space: nowrap;
 }
 
+/* 和大棋盘的提醒同一个红色 */
+.gk-status-text.is-warn {
+  color: #c93f5f;
+}
+
 .is-tall .gk-status-text {
   font-size: 16px;
   line-height: 22px;

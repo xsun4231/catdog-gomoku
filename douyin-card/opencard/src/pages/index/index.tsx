@@ -85,15 +85,15 @@ function play(game: Game, pos: number): Game {
   return { ...game, moves, board, tiers, motion, winner, winLine: line ?? [] }
 }
 
-/** full 给中、大档的顶栏，brief 给小档右侧的窄列 */
-function statusOf(game: Game): { full: string; brief: string } {
+/** full 给中、大档的顶栏，brief 给小档右侧的窄列，warn 是要紧的提醒，用红字 */
+function statusOf(game: Game): { full: string; brief: string; warn?: boolean } {
   if (game.winner === 'cat') return { full: '黑猫连成五只！', brief: '赢了' }
   if (game.winner === 'dog') return { full: '白狗连成五只', brief: '输了' }
   if (game.winner === 'draw') return { full: '下满了，平局', brief: '平局' }
   if (sideOf(game.moves.length) === DOG) return { full: '白狗在想…', brief: '在想…' }
-  if (canWinNow(game.board, CAT)) return { full: '再来一只就赢！', brief: '快赢了' }
-  if (canWinNow(game.board, DOG)) return { full: '小心，快堵住白狗', brief: '快堵住' }
-  if (canOpenFour(game.board, DOG) && !canOpenFour(game.board, CAT)) return { full: '白狗有三只，堵一头', brief: '堵一头' }
+  if (canWinNow(game.board, CAT)) return { full: '再来一只就赢！', brief: '快赢了', warn: true }
+  if (canWinNow(game.board, DOG)) return { full: '小心，快堵住白狗', brief: '快堵住', warn: true }
+  if (canOpenFour(game.board, DOG) && !canOpenFour(game.board, CAT)) return { full: '白狗有三只，堵一头', brief: '堵一头', warn: true }
   return { full: game.moves.length === game.opening ? '连成五只黑猫就赢' : '轮到你了', brief: '轮到你' }
 }
 
@@ -263,7 +263,7 @@ export default function IndexPage() {
         <Text className="gk-score">{`${score.cat}`}</Text>
       </View>
       <View className="gk-status">
-        <Text className="gk-status-text">{tall ? status.full : status.brief}</Text>
+        <Text className={status.warn ? 'gk-status-text is-warn' : 'gk-status-text'}>{tall ? status.full : status.brief}</Text>
       </View>
       <View className={dogClass}>
         <Image className="gk-head-img gk-head-dog" src={HEADS.dog} mode="aspectFit" />
