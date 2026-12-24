@@ -1,8 +1,8 @@
 import Taro from '@tarojs/taro'
-import { ART } from '@/game/art'
 import { createCatDogGomoku } from '@/game/game-core.js'
 import { PetArt } from '@/game/pets.js'
 import { Sfx } from '@/game/sfx.js'
+import { loadArt, type Art } from '@/lib/art-loader'
 import { createClipSound } from '@/lib/clip-sound'
 import { saveMoves, type Move } from '@/lib/handoff'
 
@@ -40,8 +40,9 @@ const store = {
  * 把共用的游戏核心（仓库根目录 game-core.js）放进落地页的画布里：
  * 接上图片、存储、声音、振动和帧循环，并在页面隐藏时整局暂停、回来接着下。
  */
-export function createStage(first: Surface, options: { moves: Move[]; safeTop: () => number }) {
+export function createStage(first: Surface, options: { moves: Move[]; safeTop: () => number; art: Art }) {
   let surface = first
+  let art = options.art
   let hiddenSince = 0
   let hiddenTotal = 0
   const startedAt = Date.now()
@@ -68,14 +69,7 @@ export function createStage(first: Surface, options: { moves: Move[]; safeTop: (
       if (typeof surface.canvas.requestAnimationFrame === 'function') surface.canvas.requestAnimationFrame(fn)
       else setTimeout(fn, 16)
     },
-    loadImage: (name: string, done: () => void) => {
-      if (!ART[name]) return null
-      const image = surface.canvas.createImage()
-      image.onload = done
-      image.onerror = (error) => console.warn('[catdog-gomoku] image failed', name, error)
-      image.src = ART[name]
-      return image
-    },
+    loadImage: (name: string, done: () => void) => art.get(name, done),
     haptic: (kind: string) => {
       Promise.resolve(Taro.vibrateShort({ type: kind === 'win' ? 'medium' : 'light' })).catch(() => undefined)
     },
@@ -92,8 +86,11 @@ export function createStage(first: Surface, options: { moves: Move[]; safeTop: (
     show(next: Surface) {
       if (hiddenSince) hiddenTotal += Date.now() - hiddenSince
       hiddenSince = 0
+      const replaced = next.canvas !== surface.canvas
       surface = next
-      game.resume({ canvas: next.canvas, ctx: next.ctx })
+      // 画布换了新的，图要在新画布上重新取
+      if (replaced) art = loadArt(next.canvas)
+      game.resume(replaced ? { canvas: next.canvas, ctx: next.ctx } : undefined)
     },
     destroy() {
       game.suspend()

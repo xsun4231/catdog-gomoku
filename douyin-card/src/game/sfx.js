@@ -1,5 +1,5 @@
 /* eslint-disable */
-// 由 douyin-card/tools/sync_game.py 从仓库根目录的 sfx.js 生成，不要手改
+// 由 tools/douyin/sync_game.py 从仓库根目录的 sfx.js 生成，不要手改
 const scope = {};
 // 猫狗五子棋 · 音效（全部用 Web Audio 实时合成，不需要音频文件）
 // 网页用 AudioContext，微信小游戏用 wx.createWebAudioContext；其他平台用 Sfx.useContext(fn) 传入。

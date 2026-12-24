@@ -1,7 +1,8 @@
-import { Canvas, View } from '@tarojs/components'
+import { Canvas, Text, View } from '@tarojs/components'
 import Taro, { useDidHide, useDidShow, useLoad, useReady, useShareAppMessage, useUnload } from '@tarojs/taro'
-import { useCallback, useEffect, useRef } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useCustomNavLayout } from '@/hooks/use-custom-nav-layout'
+import { loadArt } from '@/lib/art-loader'
 import { createStage, type Surface } from '@/lib/gomoku-stage'
 import { openingMoves, type Move } from '@/lib/handoff'
 import './index.css'
@@ -26,6 +27,7 @@ export default function Index() {
   const visibleRef = useRef(true)
   const queryRef = useRef(0)
   const timerRef = useRef<ReturnType<typeof setTimeout>>()
+  const [status, setStatus] = useState<'loading' | 'playing' | 'failed'>('loading')
 
   useLoad((options: Record<string, string | undefined>) => {
     movesRef.current = openingMoves(options?.m)
@@ -43,12 +45,23 @@ export default function Index() {
       const ctx = info?.node?.getContext('2d')
       if (!info?.node || !ctx || !info.width || !info.height) {
         if (attempt < RETRY_LIMIT) timerRef.current = setTimeout(() => attach(attempt + 1), RETRY_DELAY)
-        else console.error('[catdog-gomoku] canvas not found')
+        else {
+          console.error('[catdog-gomoku] canvas not found')
+          setStatus('failed')
+        }
         return
       }
       const surface: Surface = { canvas: info.node, ctx, width: info.width, height: info.height }
-      if (stageRef.current) stageRef.current.show(surface)
-      else stageRef.current = createStage(surface, { moves: movesRef.current, safeTop: () => safeTopRef.current })
+      if (stageRef.current) {
+        stageRef.current.show(surface)
+        return
+      }
+      const art = loadArt(info.node)
+      art.ready.then(() => {
+        if (id !== queryRef.current || !visibleRef.current) return
+        stageRef.current = createStage(surface, { moves: movesRef.current, safeTop: () => safeTopRef.current, art })
+        setStatus('playing')
+      })
     })
   }, [])
 
@@ -68,7 +81,13 @@ export default function Index() {
     stageRef.current?.hide()
   })
 
+  const retry = () => {
+    setStatus('loading')
+    attach()
+  }
+
   useUnload(() => {
+    queryRef.current += 1
     clearTimeout(timerRef.current)
     stageRef.current?.destroy()
     stageRef.current = null
@@ -98,6 +117,11 @@ export default function Index() {
         onTouchEnd={(e) => each(e, (x, y, id) => stageRef.current?.game.onRelease(x, y, true, id))}
         onTouchCancel={(e) => each(e, (_x, _y, id) => stageRef.current?.game.onCancel(id))}
       />
+      {status === 'playing' ? null : (
+        <View className="gomoku-cover" onClick={status === 'failed' ? retry : undefined}>
+          <Text className="gomoku-cover-text text-base">{status === 'failed' ? '棋盘没打开，点一下重试' : '猫猫狗狗正在就位…'}</Text>
+        </View>
+      )}
     </View>
   )
 }

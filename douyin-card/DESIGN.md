@@ -7,6 +7,7 @@ Surface: both（兴趣卡 + 兴趣卡落地页，个人页作品形态）
 - 主视觉：草地棋盘上的一颗颗猫头和狗头。黑猫是玩家，白狗是对手。棋子只有头，居中放在格子里，脸宽不超过格子的 84%，棋盘线始终看得见。
 - 连成几只，这一串就换成对应的品种：一只是折耳猫或吉娃娃，五只是缅因猫或萨摩耶。不用看文字也知道哪一串快赢了。
 - 构图：小卡左右构图，中卡和大卡上下构图，棋盘在每一档都是最大的一块。
+- 避让：在抖音里头像、点赞、评论、分享竖排盖住卡片右边约 32px，从比分栏下面开始。棋盘和按钮整体靠左，右边留出 34px；比分栏在它上面，可以用满宽度。
 - 底板：奶油色，棕色文字，粉色主按钮，和落地页的纸面、按钮同一套颜色。
 - 背景利用：9:16 背景是蓝天草地，下方压成深绿，宿主的标题和按钮叠在深绿上。
 - 高光动效：
@@ -76,14 +77,14 @@ Surface: both（兴趣卡 + 兴趣卡落地页，个人页作品形态）
 
 | ID | 用途/消费页面 | 来源/生产方式 | 显示尺寸/相对比例 | 透明 | 状态 | 资源映射位置 |
 | --- | --- | --- | --- | --- | --- | --- |
-| cats / dogs | 棋子（卡片） | 用户的 Gemini 原图裁出头部（tools/cut_heads.py） | 格子的 84% 宽 | 透明 | ready | opencard/src/data/art.ts |
+| cats / dogs | 棋子（卡片） | 用户的 Gemini 原图裁出头部（仓库的 tools/cut_heads.py） | 格子的 84% 宽 | 透明 | ready | opencard/src/data/art.ts |
 | grass | 棋盘草地（卡片） | 用户的 Gemini 原图 | 1:1 | 不透明 | ready | opencard/src/data/art.ts |
 | results | 结算图（卡片） | 用户的 Gemini 原图 | 约棋盘宽的一半 | 透明 | ready | opencard/src/data/art.ts |
 | fullArt | 落地页整套美术 | 用户的 Gemini 原图 | 按画布缩放 | 透明 | ready | src/game/art.ts |
-| bg | 兴趣卡 9:16 背景 | 素材库 bg-meadow-day，下方压成深绿 | 9:16 | 不透明 | ready，平台项目建好后上传 | feed/background.png |
+| bg | 兴趣卡 9:16 背景 | 素材库 bg-meadow-day，下方压成深绿 | 9:16 | 不透明 | ready | feed/feed-card.json |
 | bgm | 背景音乐 | 平台曲库 | 无 | 无 | ready | feed/feed-card.json |
 
-图片现在随包，每张 3 到 18KB。平台项目建好后转存成平台地址，只改 opencard/src/data/art.ts。
+图片都转存在平台上（tools/douyin/transfer-assets.cjs），地址表是 opencard/src/data/art-urls.ts 和 src/game/art.ts。卡片首屏画完后提前取回其他品种的图，免得换品种时闪白。落地页等图到齐再开局，最多等 5 秒。
 
 ## OpenCard
 
@@ -118,28 +119,28 @@ Surface: both（兴趣卡 + 兴趣卡落地页，个人页作品形态）
       "id": "cats",
       "role": "subject",
       "status": "ready",
-      "resourceFile": "opencard/src/data/art.ts",
+      "resourceFile": "opencard/src/data/art-urls.ts",
       "observation": "五只只有头的猫：闭眼的黑折耳、灰虎斑、蓝眼暹罗、蓝眼黑白布偶、眯眼笑的缅因，深紫色描边，透明底，下巴处没有项圈和身体残留，缩到 25px 仍能分辨。"
     },
     {
       "id": "dogs",
       "role": "subject",
       "status": "ready",
-      "resourceFile": "opencard/src/data/art.ts",
+      "resourceFile": "opencard/src/data/art-urls.ts",
       "observation": "五只只有头的狗：闭眼的吉娃娃、柯基、柴犬、垂耳的骑士查理王、眯眼笑的萨摩耶，棕色描边，透明底，毛色浅，和深色的猫一眼就能分开。"
     },
     {
       "id": "grass",
       "role": "scene",
       "status": "ready",
-      "resourceFile": "opencard/src/data/art.ts",
+      "resourceFile": "opencard/src/data/art-urls.ts",
       "observation": "俯视的浅绿草地，四周有小花和三叶草，中间干净，棋盘线和棋子压在上面都清楚。"
     },
     {
       "id": "results",
       "role": "subject",
       "status": "ready",
-      "resourceFile": "opencard/src/data/art.ts",
+      "resourceFile": "opencard/src/data/art-urls.ts",
       "observation": "三张结算图：舔爪子的缅因猫、四脚朝天睡觉的萨摩耶、平局时在一起的猫和狗，全身、透明底。"
     },
     {
@@ -161,7 +162,7 @@ Surface: both（兴趣卡 + 兴趣卡落地页，个人页作品形态）
         "grass"
       ],
       "small": "左右构图：左边棋盘按高度铺满成正方形，约 274px，右边窄列放双方头像、比分、短提示、重开和大棋盘按钮；棋子按格子比例缩放，不变形。",
-      "larger": "上下构图：顶部一行是双方头像、比分和提示，中间棋盘占满宽度，中档约 314px、大档约 353px，底部是重开和去大棋盘接着下。"
+      "larger": "上下构图：顶部一行是双方头像、比分和提示，中间棋盘靠左铺满，抖音实际的 343×436 下约 297px、中档约 314px、大档约 352px，底部是重开和去大棋盘接着下。"
     },
     {
       "surface": "OpenCard",

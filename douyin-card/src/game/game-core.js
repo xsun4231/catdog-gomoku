@@ -1,5 +1,5 @@
 /* eslint-disable */
-// 由 douyin-card/tools/sync_game.py 从仓库根目录的 game-core.js 生成，不要手改
+// 由 tools/douyin/sync_game.py 从仓库根目录的 game-core.js 生成，不要手改
 const scope = {};
 /*
  * 猫狗五子棋 · 游戏核心（网页 / 小红书小程序 / 微信小游戏共用）

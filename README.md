@@ -13,6 +13,7 @@
 - `wechat-minigame/`：微信小游戏工程，用微信开发者工具直接导入这个目录
 - `douyin-minigame/`：抖音小游戏工程，用抖音开发者工具直接导入这个目录
 - `douyin-card/`：抖音兴趣卡工程，`opencard/` 是信息流里的卡片（9×9 快棋），`src/` 是落地页（15×15，接着卡片上那一局）
+- `tools/douyin/`：兴趣卡的素材、同步、传图和网页试玩脚本
 - `tests/`：小游戏适配层的冒烟测试和浏览器预览页
 - `promo/`：宣传图渲染页
 - `release/`：图标、封面和上架资料（zip 包不入库）
@@ -54,19 +55,21 @@ python -m http.server 8765   # 然后打开 http://localhost:8765/tests/minigame
 落地页用的是根目录的同一份 `game-core.js`，卡片是单独写的小棋盘，规则在 `douyin-card/opencard/src/lib/gomoku.ts`。设计说明见 `douyin-card/DESIGN.md`。改了共用代码或 `art/` 后按顺序跑：
 
 ```
-python douyin-card/tools/prep_card_art.py   # 压出卡片用的小图，复制落地页的图
-python douyin-card/tools/sync_game.py       # 同步游戏代码和图片清单
-node douyin-card/tools/render_sfx.cjs       # 只有改了 sfx.js 才需要：重新录音效
+python tools/douyin/prep_card_art.py       # 压出卡片用的小图（tools/douyin/card-art/）
+python tools/douyin/sync_game.py           # 同步游戏代码
+node tools/douyin/render_sfx.cjs           # 只有改了 sfx.js 才需要：重新录音效
+node tools/douyin/transfer-assets.cjs      # 把新图和改过的图传到平台，写好地址表和背景图地址
 ```
 
-检查和试玩（先在 `douyin-card/` 和 `douyin-card/opencard/` 各跑一次 `pnpm install`）：
+检查和网页试玩（先在 `douyin-card/` 和 `douyin-card/opencard/` 各跑一次 `pnpm install`）：
 
 ```
-cd douyin-card
-pnpm lint
-node tools/build-preview.mjs                # 生成 dist-web/，卡片和落地页放在一个网页里试玩
+cd douyin-card && pnpm lint
+node tools/douyin/build-preview.mjs        # 在仓库根目录跑，生成 douyin-card/dist-web/，用的是仓库里的原图
 ```
 
-落地页构建时如果报找不到 `@babel/plugin-proposal-decorators`，用 `pnpm install --config.public-hoist-pattern='@babel/*'` 重装一次。
+推到抖音沙箱要在登录了 `interest-card-cli` 的电脑上，在 `douyin-card/` 里 `interest-card-cli push`、`verify`，再用 `browser` 截图。
 
-还没有在抖音建项目：`feed/feed-card.json` 里的 AppID、背景图地址和页面地址是空的，建好项目后再填；图片到时转存成平台地址，改 `opencard/src/data/art.ts`。
+- 抖音右侧的头像、点赞、分享会盖住卡片右边约 32px，棋盘和按钮已经让开，新加的按钮也不要放在那里。
+- 落地页样式里的 `margin`、`padding`、`border`、`line-height` 要带 `!important` 或者写成行内样式，不然会被抖音端构建清成 0。
+- 本地构建落地页时如果报找不到 `@babel/plugin-proposal-decorators`，用 `pnpm install --config.public-hoist-pattern='@babel/*'` 重装一次。

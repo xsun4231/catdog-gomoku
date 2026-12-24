@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import CardPage from '../../opencard/src/pages/index/index'
-import LandingPage from '../../src/pages/index/index'
+import CardPage from '../../../douyin-card/opencard/src/pages/index/index'
+import LandingPage from '../../../douyin-card/src/pages/index/index'
 import { onNavigate, setLandingPath } from './runtime'
 import './host.css'
 

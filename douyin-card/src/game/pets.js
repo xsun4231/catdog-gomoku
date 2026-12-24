@@ -1,4 +1,4 @@
-// 由 douyin-card/tools/sync_game.py 从仓库根目录的 pets.js 生成，不要手改
+// 由 tools/douyin/sync_game.py 从仓库根目录的 pets.js 生成，不要手改
 const scope = {};
 /*
  * 猫狗五子棋 · 棋子美术（纯 canvas 绘制，无图片资源）

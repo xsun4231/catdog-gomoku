@@ -1,16 +1,18 @@
 /**
  * 生成兴趣卡的网页试玩版：外层是模拟的信息流，里面跑卡片页和落地页的正式代码。
- * 用法：node douyin-card/tools/build-preview.mjs [输出目录，默认 douyin-card/dist-web]
- * 只把 Taro 和跳转接口换成 tools/preview/runtime.tsx 里的替身，页面、玩法、美术都和正式包一致。
+ * 用法：node tools/douyin/build-preview.mjs [输出目录，默认 douyin-card/dist-web]
+ * 只把 Taro 和跳转接口换成 preview/runtime.tsx 里的替身、把平台图片地址换成仓库里的原图，页面和玩法都和正式包一致。
  */
 import { createRequire } from 'node:module'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-const CARD = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
+const TOOLS = path.dirname(fileURLToPath(import.meta.url))
+const ROOT = path.resolve(TOOLS, '../..')
+const CARD = path.join(ROOT, 'douyin-card')
 const OUT = path.resolve(process.argv[2] ?? path.join(CARD, 'dist-web'))
-const HERE = path.join(CARD, 'tools', 'preview')
+const HERE = path.join(TOOLS, 'preview')
 
 // esbuild 是 Taro 工具链自带的，不另外声明依赖
 const store = path.join(CARD, 'node_modules', '.pnpm')
@@ -20,6 +22,15 @@ const esbuild = createRequire(import.meta.url)(path.join(store, found, 'node_mod
 
 const runtime = path.join(HERE, 'runtime.tsx')
 const SHIMMED = /^(@tarojs\/(components|taro)|@open-dy\/vibecoding-sdk-opencard\/.*|@\/hooks\/use-custom-nav-layout)$/
+
+const { CARD_FILES, LANDING_FILES } = createRequire(import.meta.url)('./asset-files.cjs')
+/** 和 transfer-assets.cjs 生成的地址表同样的写法，只是地址换成打包进来的原图 */
+const localTable = (name, dir, files) =>
+  [...files.map((f, i) => `import f${i} from ${JSON.stringify(path.join(dir, f))}`), `export const ${name} = { ${files.map((f, i) => `'${f}': f${i}`).join(', ')} }`].join('\n')
+const TABLES = {
+  '@/data/art-urls': localTable('ART_URLS', path.join(TOOLS, 'card-art'), CARD_FILES),
+  '@/game/art': localTable('ART', path.join(ROOT, 'art'), LANDING_FILES),
+}
 
 fs.rmSync(OUT, { recursive: true, force: true })
 fs.mkdirSync(OUT, { recursive: true })
@@ -43,6 +54,8 @@ await esbuild.build({
       name: 'taro-shim',
       setup(build) {
         build.onResolve({ filter: SHIMMED }, () => ({ path: runtime }))
+        build.onResolve({ filter: /^@\/(data\/art-urls|game\/art)$/ }, (args) => ({ path: args.path, namespace: 'local-art' }))
+        build.onLoad({ filter: /.*/, namespace: 'local-art' }, (args) => ({ contents: TABLES[args.path], resolveDir: ROOT, loader: 'js' }))
         // 卡片和落地页各有自己的 @/ 目录，看是谁在引用
         build.onResolve({ filter: /^@\// }, (args) => {
           const root = args.importer.startsWith(path.join(CARD, 'opencard')) ? path.join(CARD, 'opencard', 'src') : path.join(CARD, 'src')

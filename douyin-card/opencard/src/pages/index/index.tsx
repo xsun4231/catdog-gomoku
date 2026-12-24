@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { View, Text, Image } from '@tarojs/components'
 import { useCardTaro, useDidShow, useReady } from '@tarojs/taro'
 import { navigateToMiniProgram } from '@open-dy/vibecoding-sdk-opencard/interest-card/runtime/opencard'
-import { GRASS, HEADS, RESULT_ART, SPRITES } from '@/data/art'
+import { GRASS, HEADS, PRELOAD, RESULT_ART, SPRITES } from '@/data/art'
 import {
   CAT,
   DOG,
@@ -101,6 +101,20 @@ const RESULT_TEXT: Record<Winner, { title: string; tip: string }> = {
   draw: { title: '谁也没赢', tip: '去大棋盘分出胜负吧' },
 }
 
+type Layout = { tall: boolean; board: string }
+
+/** 竖排时棋盘以外的部分：内边距和边框、比分栏、按钮行，数值和 index.css 一致 */
+const CHROME_X = 22
+const CHROME_Y = 26 + 52 + 50
+/** 抖音右侧的头像、点赞、分享会盖住卡片右边约 32px，棋盘和按钮让开它 */
+const HOST_BAR = 24
+
+/** 扁的卡片（小档）棋盘在左、按钮在右；其余的上下排，棋盘取宽和高里放得下的较小值 */
+function layoutOf(width: number, height: number): Layout {
+  if (height / width <= 1.05) return { tall: false, board: '100%' }
+  return { tall: true, board: `${Math.floor(Math.min(width - CHROME_X - HOST_BAR, height - CHROME_Y))}px` }
+}
+
 export default function IndexPage() {
   const taroRef = useRef<openCardTaro>()
   const readyRef = useRef(false)
@@ -111,7 +125,8 @@ export default function IndexPage() {
   const [game, setGame] = useState<Game>(() => newGame(1))
   const [score, setScore] = useState({ cat: 0, dog: 0 })
   const [showResult, setShowResult] = useState(false)
-  const [tall, setTall] = useState(false)
+  const [{ tall, board }, setLayout] = useState<Layout>({ tall: true, board: '100%' })
+  const [preload, setPreload] = useState(false)
   const gameRef = useRef(game)
   const levelRef = useRef(START_LEVEL)
 
@@ -127,7 +142,7 @@ export default function IndexPage() {
     }
   }, [])
 
-  /** 小档卡片比较扁，棋盘放左边；中、大档棋盘放中间。默认先按小档排，量到实际高度再换 */
+  /** 默认按抖音里实际的卡片大小（343×436）排，量到真实尺寸再调整 */
   const measure = useCallback(() => {
     const taro = taroRef.current
     if (!taro || typeof taro.createSelectorQuery !== 'function') return
@@ -136,7 +151,7 @@ export default function IndexPage() {
       .select('.widget-root')
       .boundingClientRect((rect: unknown) => {
         const box = (Array.isArray(rect) ? rect[0] : rect) as { width?: number; height?: number } | null
-        if (box?.width && box.height) setTall(box.height / box.width > 1.05)
+        if (box?.width && box.height) setLayout(layoutOf(box.width, box.height))
       })
       .exec()
   }, [])
@@ -160,7 +175,12 @@ export default function IndexPage() {
 
   useEffect(() => {
     const timers = timersRef.current
-    return () => timers.forEach(clearTimeout)
+    // 首屏画完再去取其他品种的图
+    const warm = setTimeout(() => setPreload(true), 600)
+    return () => {
+      clearTimeout(warm)
+      timers.forEach(clearTimeout)
+    }
   }, [])
 
   const later = (fn: () => void, ms: number) => {
@@ -249,7 +269,7 @@ export default function IndexPage() {
 
   const stage = (
     <View className="gk-stage">
-      <View className="gk-board">
+      <View className="gk-board" style={tall ? { width: board } : undefined}>
         <Image className="gk-grass" src={GRASS} mode="scaleToFill" />
         {LINES.map((i) => (
           <View key={`h${i}`} className="gk-line gk-line-h" style={{ top: `${(i + 0.5) * unit}%` }} />
@@ -329,6 +349,13 @@ export default function IndexPage() {
       >
         {tall ? players : null}
         {stage}
+        {preload ? (
+          <View className="gk-preload">
+            {PRELOAD.map((src) => (
+              <Image key={src} className="gk-preload-img" src={src} mode="scaleToFill" />
+            ))}
+          </View>
+        ) : null}
         {tall ? (
           actions
         ) : (
