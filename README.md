@@ -70,6 +70,13 @@ node tools/douyin/build-preview.mjs        # 在仓库根目录跑，生成 douy
 
 推到抖音沙箱要在登录了 `interest-card-cli` 的电脑上，在 `douyin-card/` 里 `interest-card-cli push`、`verify`，再用 `browser` 截图。
 
+平台项目 `card_7722700048580168463_ext`（2026-12-24 建，个人页作品），已推到沙箱，verify 通过，卡片和落地页都在沙箱里试玩过。没送审，没发布；项目图标、简介、搜索词和作品封面还没配，发布前要补。
+
+- 换一台电脑接着改：先 `interest-card-cli pull <项目 ID>` 到别的空目录，再把里面的 `.dycard`、`.agents` 复制进 `douyin-card/`。
+- 看落地页接棋要带棋谱参数打开，例如 `interest-card-cli browser open --page "pages/index/index?m=4041504252605149"`；预览壳里点卡片按钮不会切页。
+- Windows 上 `pnpm lint` 会报 `spawn EINVAL`，改成在 `douyin-card/`、`opencard/`、`server/` 里分别跑 `npx tsc --noEmit` 和 `npx eslint`。
+- 本地 `pnpm install` 会改写锁文件，装完用 `git restore` 还原，不要推上去。
+
 - 抖音右侧的头像、点赞、分享会盖住卡片右边约 32px，棋盘和按钮已经让开，新加的按钮也不要放在那里。
 - 落地页样式里的 `margin`、`padding`、`border`、`line-height` 要带 `!important` 或者写成行内样式，不然会被抖音端构建清成 0。
 - 本地构建落地页时如果报找不到 `@babel/plugin-proposal-decorators`，用 `pnpm install --config.public-hoist-pattern='@babel/*'` 重装一次。
