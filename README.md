@@ -67,6 +67,6 @@ pnpm lint
 node tools/build-preview.mjs                # 生成 dist-web/，卡片和落地页放在一个网页里试玩
 ```
 
-落地页构建时如果报找不到 `@babel/plugin-proposal-decorators`，用 `pnpm install --public-hoist-pattern='@babel/*'` 重装一次。
+落地页构建时如果报找不到 `@babel/plugin-proposal-decorators`，用 `pnpm install --config.public-hoist-pattern='@babel/*'` 重装一次。
 
 还没有在抖音建项目：`feed/feed-card.json` 里的 AppID、背景图地址和页面地址是空的，建好项目后再填；图片到时转存成平台地址，改 `opencard/src/data/art.ts`。
