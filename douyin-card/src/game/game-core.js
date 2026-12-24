@@ -43,6 +43,7 @@ const PetArt = P.PetArt, Sfx = P.Sfx;
 
 const ART = P.artBase == null ? 'art/' : P.artBase;
 const arts = {};
+let tex = null;
 function img(name) {
   let a = arts[name];
   if (!a) {
@@ -291,7 +292,6 @@ function makeCanvas(w, h, key) { const k = P.makeCanvas(w, h, key); k.width = w;
 function rng(seed) { return function () { seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
 
 const THEME = { line: 'rgba(58,100,36,0.4)', star: 'rgba(52,90,30,0.72)', edge: '#8dbd5d', edgeTop: '#a9d67a', soil: '#b98d5e', soilDark: '#9c7347', shadow: 'rgba(90,70,40,0.3)' };
-let tex = null;
 const FR = { w: 720, h: 625, x0: 44, y0: 30, x1: 676, y1: 522, soil: 0.45 };
 const HOLE = [79,32,62,58,58,70,56,94,51,100,48,156,38,209,36,244,29,250,31,280,22,325,21,366,15,395,8,401,10,436,6,457,6,473,13,491,
   28,509,62,523,118,522,127,523,138,529,180,526,190,522,220,522,235,525,322,522,352,526,376,526,418,521,440,521,471,526,505,521,538,521,572,528,

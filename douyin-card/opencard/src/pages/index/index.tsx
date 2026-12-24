@@ -12,7 +12,6 @@ import {
   dogMove,
   emptyBoard,
   encodeMoves,
-  randomOpening,
   tierAt,
   winningLine,
   type Board,
@@ -37,7 +36,6 @@ type Game = {
   tiers: number[]
   /** 每只棋子最近一次变化：落子还是换了品种 */
   motion: Record<number, 'drop' | 'pop'>
-  opening: number
   winner: Winner | null
   winLine: number[]
 }
@@ -47,25 +45,8 @@ const at = (pos: number) => ({ left: `${(pos % N) * unit}%`, top: `${Math.floor(
 const sideOf = (index: number): Side => (index % 2 ? DOG : CAT)
 
 function newGame(id: number): Game {
-  const moves = randomOpening()
   const board = emptyBoard()
-  moves.forEach((pos, i) => {
-    board[pos] = sideOf(i)
-  })
-  const motion: Game['motion'] = {}
-  moves.forEach((pos) => {
-    motion[pos] = 'drop'
-  })
-  return {
-    id,
-    moves,
-    board,
-    tiers: board.map((v, pos) => (v ? tierAt(board, pos) : 0)),
-    motion,
-    opening: moves.length,
-    winner: null,
-    winLine: [],
-  }
+  return { id, moves: [], board, tiers: board.map(() => 0), motion: {}, winner: null, winLine: [] }
 }
 
 function play(game: Game, pos: number): Game {
@@ -91,10 +72,11 @@ function statusOf(game: Game): { full: string; brief: string; warn?: boolean } {
   if (game.winner === 'dog') return { full: '白狗连成五只', brief: '输了' }
   if (game.winner === 'draw') return { full: '下满了，平局', brief: '平局' }
   if (sideOf(game.moves.length) === DOG) return { full: '白狗在想…', brief: '在想…' }
+  if (game.moves.length === 0) return { full: '你先下，连成五只就赢', brief: '你先下' }
   if (canWinNow(game.board, CAT)) return { full: '再来一只就赢！', brief: '快赢了', warn: true }
   if (canWinNow(game.board, DOG)) return { full: '小心，快堵住白狗', brief: '快堵住', warn: true }
   if (canOpenFour(game.board, DOG) && !canOpenFour(game.board, CAT)) return { full: '白狗有三只，堵一头', brief: '堵一头', warn: true }
-  return { full: game.moves.length === game.opening ? '连成五只黑猫就赢' : '轮到你了', brief: '轮到你' }
+  return { full: '轮到你了', brief: '轮到你' }
 }
 
 const RESULT_TEXT: Record<Winner, { title: string; tip: string }> = {
@@ -241,7 +223,7 @@ export default function IndexPage() {
     if (!taro) return
     // 没下完就带着棋谱过去接着下；下完了就让大棋盘自己开局。白狗的级别也带过去，难度接得上
     const now = gameRef.current
-    const path = `pages/index/index?lv=${levelRef.current}${now.winner ? '' : `&m=${encodeMoves(now.moves)}`}`
+    const path = `pages/index/index?lv=${levelRef.current}${now.winner || !now.moves.length ? '' : `&m=${encodeMoves(now.moves)}`}`
     navigateToMiniProgram(taro, { path })
       .then((res: unknown) => console.log('[catdog-gomoku] open landing', res))
       .catch((error: unknown) => console.error('[catdog-gomoku] open landing failed', error))
@@ -254,7 +236,7 @@ export default function IndexPage() {
   const catClass = game.winner === 'cat' || (!game.winner && !dogTurn) ? 'gk-head is-on' : 'gk-head'
   const dogClass = game.winner === 'dog' || (!game.winner && dogTurn) ? 'gk-head is-on' : 'gk-head'
   const panel = panelOf(board)
-  const landingText = game.winner ? '去大棋盘玩' : '去大棋盘接着下'
+  const landingText = game.winner || !game.moves.length ? '去大棋盘玩' : '去大棋盘接着下'
 
   const players = (
     <View className="gk-players">
@@ -313,9 +295,8 @@ export default function IndexPage() {
           if (!side) return null
           const tier = game.tiers[pos]
           const sprite = SPRITES[side - 1][tier - 1]
-          const order = game.moves.indexOf(pos)
           const win = game.winLine.indexOf(pos)
-          const delay = win >= 0 ? win * 90 : order < game.opening && game.moves.length === game.opening ? order * 90 : 0
+          const delay = win >= 0 ? win * 90 : 0
           const motion = win >= 0 ? 'is-win' : `is-${game.motion[pos]}`
           return (
             <View key={`${game.id}-${pos}-${tier}`} className="gk-cell" style={at(pos)}>

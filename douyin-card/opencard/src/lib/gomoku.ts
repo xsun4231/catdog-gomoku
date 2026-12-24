@@ -124,29 +124,5 @@ export function dogMove(b: Board, level: number): number {
   return list[0].pos
 }
 
-const OPENING_STONES = 6
-
-/**
- * 开局先摆好 3 只猫 3 只狗，轮到黑猫下：第一眼就有棋可看，一局也更短。
- * 每一手在前几个好点里随机挑；谁都没有连成 3 只、也没有哪一格能一下连成 4 只，才算公平的开局。
- */
-export function randomOpening(): number[] {
-  for (let tries = 0; tries < 40; tries += 1) {
-    const b = emptyBoard()
-    const moves: number[] = []
-    for (let k = 0; k < OPENING_STONES; k += 1) {
-      const side: Side = k % 2 ? DOG : CAT
-      const list = rankMoves(b, side, 1, 60)
-      const pos = k === 0 ? 30 + Math.floor(Math.random() * 3) + 9 * Math.floor(Math.random() * 3) : list[Math.floor(Math.random() * Math.min(8, list.length))].pos
-      b[pos] = side
-      moves.push(pos)
-    }
-    const top = Math.max(...moves.map((pos) => tierAt(b, pos)))
-    const lead = rankMoves(b, CAT, 0, 0)[0].score - rankMoves(b, DOG, 0, 0)[0].score
-    if (top === 2 && Math.abs(lead) < 500) return moves
-  }
-  return [40, 41, 31, 49, 48, 32]
-}
-
 /** 传给落地页的棋谱：每手两位数字，黑猫先、轮流下 */
 export const encodeMoves = (moves: number[]): string => moves.map((pos) => (pos < 10 ? `0${pos}` : `${pos}`)).join('')
