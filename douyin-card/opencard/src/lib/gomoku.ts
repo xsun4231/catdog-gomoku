@@ -98,6 +98,11 @@ function rankMoves(b: Board, me: Side, defence: number, noise: number): Candidat
   return list.sort((p, q) => q.score - p.score)
 }
 
+/** 下一手就能连成两头都空的四只：对方现在不堵，之后就堵不住了 */
+export function canOpenFour(b: Board, side: Side): boolean {
+  return b.some((v, pos) => v === 0 && scoreAt(b, pos, side) >= LINE_SCORE[4][2])
+}
+
 /** 下一手就能连成五只 */
 export function canWinNow(b: Board, side: Side): boolean {
   return b.some((v, pos) => v === 0 && scoreAt(b, pos, side) >= WIN)

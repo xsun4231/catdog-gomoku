@@ -12,7 +12,7 @@
   'use strict';
 
   var STORAGE_MIN = 9460, WINDOW_INFO_MIN = 9490, VIBRATE_MIN = 9500;
-  var STORE_KEYS = ['ai-progress', 'muted', 'zoom-tip', 'moves'];
+  var STORE_KEYS = ['ai-progress', 'muted', 'zoom-tip', 'moves', 'undo-left'];
   var miniTool = window.xhs && window.xhs.miniTool;
   var canvas = document.getElementById('game');
   var intro = document.getElementById('intro');
@@ -63,7 +63,7 @@
     },
   };
 
-  // ---- 没下完的棋：退出再进来接着下 ----
+  // ---- 没下完的棋和还剩几次悔棋：退出再进来接着下 ----
   function savedMoves() {
     try {
       var list = JSON.parse(store.get('moves'));
@@ -73,7 +73,12 @@
       return ok && list.length ? list : null;
     } catch (e) { return null; }
   }
-  function saveMoves(moves, winner) {
+  function savedUndoLeft() {
+    var n = parseInt(store.get('undo-left'), 10);
+    return n >= 0 ? n : undefined;
+  }
+  function saveMoves(moves, winner, state) {
+    if (store.get('undo-left') !== String(state.undoLeft)) store.set('undo-left', state.undoLeft);
     store.set('moves', JSON.stringify(winner ? [] : moves.map(function (m) { return [m[0], m[1]]; })));
   }
 
@@ -109,6 +114,7 @@
   var game = null;
   function startGame() {
     var ctx = canvas.getContext('2d');
+    var moves = savedMoves();
     game = window.createCatDogGomoku({
       canvas: canvas,
       ctx: ctx,
@@ -122,7 +128,8 @@
       // 小工具没有“退出”接口，关闭由容器自己的按钮负责，所以不画返回键
       onResize: function (W, H) { canvas.style.width = W + 'px'; canvas.style.height = H + 'px'; },
       haptic: haptic,
-      moves: savedMoves(),
+      moves: moves,
+      undoLeft: moves ? savedUndoLeft() : undefined,
       onChange: saveMoves,
       PetArt: window.PetArt,
       Sfx: window.Sfx,

@@ -7,6 +7,7 @@ import {
   CAT,
   DOG,
   N,
+  canOpenFour,
   canWinNow,
   dogMove,
   emptyBoard,
@@ -92,6 +93,7 @@ function statusOf(game: Game): { full: string; brief: string } {
   if (sideOf(game.moves.length) === DOG) return { full: '白狗在想…', brief: '在想…' }
   if (canWinNow(game.board, CAT)) return { full: '再来一只就赢！', brief: '快赢了' }
   if (canWinNow(game.board, DOG)) return { full: '小心，快堵住白狗', brief: '快堵住' }
+  if (canOpenFour(game.board, DOG) && !canOpenFour(game.board, CAT)) return { full: '白狗有三只，堵一头', brief: '堵一头' }
   return { full: game.moves.length === game.opening ? '连成五只黑猫就赢' : '轮到你了', brief: '轮到你' }
 }
 
@@ -237,9 +239,9 @@ export default function IndexPage() {
   const openLanding = () => {
     const taro = taroRef.current
     if (!taro) return
-    // 没下完就带着棋谱过去接着下；下完了就让大棋盘自己开局
+    // 没下完就带着棋谱过去接着下；下完了就让大棋盘自己开局。白狗的级别也带过去，难度接得上
     const now = gameRef.current
-    const path = now.winner ? 'pages/index/index' : `pages/index/index?m=${encodeMoves(now.moves)}`
+    const path = `pages/index/index?lv=${levelRef.current}${now.winner ? '' : `&m=${encodeMoves(now.moves)}`}`
     navigateToMiniProgram(taro, { path })
       .then((res: unknown) => console.log('[catdog-gomoku] open landing', res))
       .catch((error: unknown) => console.error('[catdog-gomoku] open landing failed', error))
