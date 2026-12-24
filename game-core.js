@@ -6,13 +6,16 @@
  *   P.size() -> {w, h, dpr}    逻辑尺寸
  *   P.safeTop()                顶部安全区（小程序胶囊下方）
  *   P.store.get/set            本地存储
- *   P.makeCanvas(w, h, key)    离屏画布（棋盘贴图）
+ *   P.makeCanvas(w, h, key)    离屏画布（棋盘贴图）；没有就直接用草地原图
  *   P.raf(fn)                  下一帧
  *   P.exit                     退出函数；没有就不显示返回键
  *   P.onResize(W, H)           可选：布局后回调
  *   P.haptic(kind)             可选：'place' / 'win' 时的触感反馈
+ *   P.moves                    可选：接着下的棋谱 [[x, y], …]，黑猫先、轮流下（抖音兴趣卡落地页用）
+ *   P.onChange(moves, winner)  可选：每次落子、重开后回调，用来存进度
  *   P.PetArt, P.Sfx            美术和音效模块
- * 返回 { onPress, onMove, onRelease, onCancel, onHover, onWheel, layout }，由平台把触摸 / 鼠标事件转进来。
+ * 返回 { onPress, onMove, onRelease, onCancel, onHover, onWheel, layout, suspend, resume }，由平台把触摸 / 鼠标事件转进来。
+ * suspend() 停下画面和白狗的思考；resume({ canvas, ctx }) 接着跑，页面回来后画布换了新的就传进来。
  * 触摸要带上手指 id（双指缩放用）：onPress(x, y, id) / onMove(x, y, id) / onRelease(x, y, isTouch, id) / onCancel(id)
  */
 (function (root) {
@@ -25,8 +28,8 @@ function createGame_(P) {
  */
 
 // ================= 平台适配（由调用方传入 P） =================
-const cv = P.canvas;
-const c = P.ctx;
+let cv = P.canvas;
+let c = P.ctx;
 const now = P.now;
 const sysSize = P.size;
 const safeTop = P.safeTop || (() => 0);
@@ -237,25 +240,27 @@ function paw(x, y, s) {
 // ================= 棋子（美术在 pets.js） =================
 // 品种由连子数决定（1~5 子各是一个品种），固定用第一套阵容
 const LINEUP = 0;
-function drawPet(x, y, R, kind, tier, o) { if (!drawPetSprite(x, y, R, kind, tier, o || {})) PetArt.drawTier(c, x, y, R, kind, LINEUP, tier, o); }
-const PET_META = { cat1: [0.38, 0.78], cat2: [0.42, 0.7], cat3: [0.27, 0.45], cat4: [0.31, 0.42], cat5: [0.27, 0.43], dog1: [0.42, 0.8], dog2: [0.38, 0.7], dog3: [0.38, 0.67], dog4: [0.27, 0.43], dog5: [0.3, 0.45] };
-const PET_FX = { cat4: ['fx_twinkle.png', 0.03, 0.29], dog4: ['fx_twinkle.png', 0.03, 0.21], cat5: ['fx_heart2.png', 0.035, 0.25], dog5: ['fx_heart2.png', 0.035, 0.14] };
-const HEAD = 1.8;
+// 棋子只有一个头，居中放在格子里；贴图没加载好时用代码画的头顶上
+function drawPet(x, y, R, kind, tier, o) { if (!drawPetSprite(x, y, R, kind, tier, o || {})) PetArt.drawTier(c, x, y, R, kind, LINEUP, tier, Object.assign({}, o, { headOnly: true })); }
+// 脸宽占贴图宽的比例（猫的胡须伸在脸外面，不算在内），由 tools/prep_art.py 量出来
+const PET_FACE = { cat1: 0.863, cat2: 0.856, cat3: 0.839, cat4: 0.926, cat5: 0.967, dog1: 0.995, dog2: 0.994, dog3: 0.991, dog4: 0.989, dog5: 0.975 };
+const PET_FX = { 4: 'fx_twinkle.png', 5: 'fx_heart2.png' };
+const FACE_W = 2.1, FACE_H = 1.95; // 脸最宽、最高是半径的几倍
 function drawPetSprite(x, y, R, kind, tier, o) {
   const n = (kind === CAT ? 'cat' : 'dog') + tier, im = img(n + '.png');
   if (!im) return false;
-  const m = PET_META[n], s = HEAD * R / (m[1] * im.width), dw = im.width * s, dh = im.height * s;
-  const left = -(tier - 1) * 0.105 * R - m[0] * dw, T = o.t || 0;
-  c.save(); c.translate(x, y + R);
+  const s = Math.min(FACE_W * R / (PET_FACE[n] * im.width), FACE_H * R / im.height), dw = im.width * s, dh = im.height * s;
+  const face = dw * PET_FACE[n], T = o.t || 0;
+  c.save(); c.translate(x, y + dh / 2);
   if (o.alpha != null) c.globalAlpha *= o.alpha;
-  c.fillStyle = 'rgba(110,70,30,0.16)'; oval(left + dw * 0.52, -R * 0.02, dw * 0.46 * (o.sx || 1), R * 0.13); c.fill();
+  c.fillStyle = 'rgba(110,70,30,0.16)'; oval(0, -R * 0.02, face * 0.4 * (o.sx || 1), R * 0.13); c.fill();
   c.scale(o.sx || 1, o.sy || 1);
   const wp = (T % 6100) / 700, wig = o.still || wp >= 1 ? 0 : Math.sin(wp * Math.PI * 2) * 0.035 * (1 - wp);
   c.rotate(wig);
-  c.drawImage(im, left, -dh, dw, dh);
-  const fx = PET_FX[n], fi = fx && !o.still && img(fx[0]);
+  c.drawImage(im, -dw / 2, -dh, dw, dh);
+  const fi = PET_FX[tier] && !o.still && img(PET_FX[tier]);
   if (fi) {
-    const fxX = left + fx[1] * dw, fxY = -dh + fx[2] * dh;
+    const fxX = -face * 0.46, fxY = -dh * 0.84;
     if (tier === 4) {
       const k = 0.55 + 0.55 * Math.sin(T / 240), z = R * 0.5 * k;
       c.save(); c.translate(fxX, fxY); c.rotate(T / 700); c.drawImage(fi, -z / 2, -z / 2, z, z); c.restore();
@@ -278,12 +283,18 @@ function rng(seed) { return function () { seed = seed + 0x6D2B79F5 | 0; let t = 
 const THEME = { line: 'rgba(58,100,36,0.4)', star: 'rgba(52,90,30,0.72)', edge: '#8dbd5d', edgeTop: '#a9d67a', soil: '#b98d5e', soilDark: '#9c7347', shadow: 'rgba(90,70,40,0.3)' };
 let tex = null;
 const FR = { w: 720, h: 625, x0: 44, y0: 30, x1: 676, y1: 522, soil: 0.45 };
-const HOLE = [81,36,65,60,60,84,54,108,53,132,51,156,47,180,42,204,40,228,32,252,34,276,30,300,26,324,24,348,23,372,18,396,13,420,11,444,9,468,18,492,51,516,137,525,
-  655,516,697,492,708,468,706,444,709,420,700,396,695,372,692,348,691,324,686,300,686,276,679,252,677,228,674,204,669,180,666,156,664,132,663,108,657,84,652,60,637,36,450,14];
+const HOLE = [79,32,62,58,58,70,56,94,51,100,48,156,38,209,36,244,29,250,31,280,22,325,21,366,15,395,8,401,10,436,6,457,6,473,13,491,
+  28,509,62,523,118,522,127,523,138,529,180,526,190,522,220,522,235,525,322,522,352,526,376,526,418,521,440,521,471,526,505,521,538,521,572,528,
+  587,523,605,523,610,520,648,521,658,519,691,505,704,489,711,471,709,429,712,424,712,417,705,411,697,370,694,323,688,295,689,256,682,250,677,202,
+  669,162,666,127,667,96,661,90,656,61,639,32,631,23,617,22,600,16,540,13,463,16,452,10,436,13,432,17,358,14,228,16,192,13,156,15,
+  149,10,137,10,130,16,116,16,101,20];
+// 边框下宽上窄，下边比棋盘宽出一格多，草地要比棋盘四周各多铺 1.5 格才盖得住
+const texPad = () => 8 + L.board.cell * 1.5, texSize = () => L.board.size + texPad() * 2;
 // 贴图多画一些像素，镜头拉近时也清楚（最大 2048）
 function getTex() {
   if (tex) return tex;
-  const S = L.board.size + 16, px = Math.min(2048, Math.ceil(S * DPR * N / SPAN_START)), k = makeCanvas(px, px, 0), g = k.getContext('2d');
+  if (!P.makeCanvas) return img('grass.jpg');
+  const S = texSize(), px = Math.min(2048, Math.ceil(S * DPR * N / SPAN_START)), k = makeCanvas(px, px, 0), g = k.getContext('2d');
   g.scale(px / S, px / S);
   const gi = img('grass.jpg');
   if (gi) g.drawImage(gi, 0, 0, S, S); else paintGrass(g, S, rng(1234));
@@ -443,16 +454,30 @@ function doPlace(x, y) {
   thumpAt = t + DROP_MS;
   if (G.winner || !inView(x, y)) holdUntil = 0; // 分出胜负、或这一手落在视野外：马上恢复视角
   if (G.winner) { winAt = t; overlayHidden = false; if (mode === 'ai') recordResult(G.winner); if (G.winner > 0) confetti(); Sfx.win(G.winner, 0.6); }
-  else if (mode === 'ai' && G.turn === DOG) {
-    aiThinking = true;
-    aiTimer = setTimeout(() => { aiTimer = null; aiThinking = false; const m = aiMove(G, aiLevel()); if (m) doPlace(m[0], m[1]); }, 520);
-  }
+  else if (mode === 'ai' && G.turn === DOG) think(520);
+  if (P.onChange) P.onChange(G.moves, G.winner);
   return true;
+}
+function think(ms) {
+  aiThinking = true;
+  aiTimer = setTimeout(() => { aiTimer = null; aiThinking = false; const m = aiMove(G, aiLevel()); if (m) doPlace(m[0], m[1]); }, ms);
+}
+// 接着下别处带来的棋谱：棋子按顺序落下，轮到白狗就让它想；已经分出胜负的只展示结果，不再记一次输赢
+function loadMoves(list) {
+  const t = now() + 450, gap = 45;
+  for (const [x, y] of list) if (!place(G, x, y)) break;
+  if (!G.moves.length) return;
+  tiers = computeTiers(G.board);
+  G.moves.forEach(([x, y], i) => { placedAt[y * N + x] = t + i * gap; });
+  lastMove = G.moves[G.moves.length - 1].slice(0, 2);
+  const end = t + G.moves.length * gap;
+  if (G.winner) winAt = end;
+  else if (G.turn === DOG) think(end - now() + 400);
 }
 function cancelAI() { if (aiTimer) clearTimeout(aiTimer); aiTimer = null; aiThinking = false; }
 // 返回 / 退出：小游戏里退出，网页里回到上一页
 function goBack() { if (P.exit) P.exit(); }
-function restart() { boardAt = now(); cancelAI(); G = createGame(); tiers = computeTiers(G.board); placedAt = {}; popAt = {}; nudgeAt = {}; lastMove = null; ghost = null; particles = []; holdUntil = 0; }
+function restart() { boardAt = now(); cancelAI(); G = createGame(); tiers = computeTiers(G.board); placedAt = {}; popAt = {}; nudgeAt = {}; lastMove = null; ghost = null; particles = []; holdUntil = 0; if (P.onChange) P.onChange(G.moves, 0); }
 
 // ================= 粒子 =================
 // 小爱心跟着棋盘走：位置用格坐标（grid: true），速度仍是像素
@@ -613,8 +638,9 @@ function drawBoard(t) {
   if (fr) { c.beginPath(); for (let i = 0; i < HOLE.length; i += 2) c[i ? 'lineTo' : 'moveTo'](fx + HOLE[i] * fsx, fy + HOLE[i + 1] * fsy); c.closePath(); }
   else rr(bx, by, S, S, 18);
   c.clip();
-  const z = cell / cell0;
-  c.drawImage(getTex(), x - cam.l * cell - 8 * z, y - cam.t * cell - 8 * z, S * z, S * z);
+  const z = cell / cell0, grass = getTex();
+  if (grass) c.drawImage(grass, x - (cam.l * cell0 + texPad()) * z, y - (cam.t * cell0 + texPad()) * z, texSize() * z, texSize() * z);
+  else { c.fillStyle = '#b5dc85'; c.fillRect(bx - cell0, by - cell0, S + cell0 * 2, S + cell0 * 2); }
   drawGrassLight(t, bx, by, S);
   c.strokeStyle = th.line; c.lineWidth = Math.min(1.6, z);
   c.beginPath();
@@ -648,6 +674,7 @@ function drawBoard(t) {
     const br = 0.022 * Math.sin(t / 800 + i * 0.7 + j * 1.3);
     let sx = 1 - br * 0.6, sy = 1 + br, dy = 0, q = 0;
     const pa = placedAt[k];
+    if (pa != null && t < pa) continue; // 接着下的棋谱：一只一只落下来，还没轮到它
     if (pa != null && t - pa < 1100) {
       const a = t - pa;
       if (a < DROP_MS) { const f = a / DROP_MS; dy = -cell * 0.5 * (1 - f * f); sx *= 0.86 + 0.08 * f; sy *= 1.14; c.globalAlpha = Math.min(1, f * 2.5); }
@@ -823,7 +850,21 @@ function frame() {
   stepParticles(dt); stepCam(t, dt);
   c.setTransform(DPR, 0, 0, DPR, 0, 0);
   drawBackground(t); drawHeader(t); drawBoard(t); drawTurn(t); drawParticles(); drawOverlay(t);
-  P.raf(frame);
+}
+let loop = 0; // 每次开跑换一个号，旧的循环发现号变了就停
+function run() {
+  const id = ++loop, tick = () => { if (id !== loop) return; frame(); P.raf(tick); };
+  lastT = now(); P.raf(tick);
+}
+function suspend() {
+  loop++;
+  if (aiTimer) { clearTimeout(aiTimer); aiTimer = null; }
+}
+function resume(surface) {
+  if (surface) { cv = surface.canvas; c = surface.ctx; tex = null; ART_FILES.forEach(name => { delete arts[name]; img(name); }); }
+  fingers = {}; pressPt = null; pinched = false;
+  layout(); run();
+  if (aiThinking && !aiTimer) think(520);
 }
 
 // ================= 输入 =================
@@ -893,10 +934,11 @@ function onDown(px, py, p) {
 }
 function onHover(px, py) { const p = cellAt(px, py); ghost = p && canHumanMove() && !G.board[p[1]][p[0]] ? p : null; }
 
+if (P.moves) loadMoves(P.moves);
 layout();
-P.raf(frame);
+run();
 Sfx.greet(); // 进游戏 / 刷新时的开场音
-return { onPress, onMove, onRelease, onCancel, onHover, onWheel, layout };
+return { onPress, onMove, onRelease, onCancel, onHover, onWheel, layout, suspend, resume };
 }
 if (typeof module !== 'undefined' && module.exports) module.exports = { createCatDogGomoku: createGame_ };
 root.createCatDogGomoku = createGame_;

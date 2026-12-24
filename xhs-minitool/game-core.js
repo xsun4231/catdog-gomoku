@@ -6,13 +6,16 @@
  *   P.size() -> {w, h, dpr}    逻辑尺寸
  *   P.safeTop()                顶部安全区（小程序胶囊下方）
  *   P.store.get/set            本地存储
- *   P.makeCanvas(w, h, key)    离屏画布（棋盘贴图）
+ *   P.makeCanvas(w, h, key)    离屏画布（棋盘贴图）；没有就直接用草地原图
  *   P.raf(fn)                  下一帧
  *   P.exit                     退出函数；没有就不显示返回键
  *   P.onResize(W, H)           可选：布局后回调
  *   P.haptic(kind)             可选：'place' / 'win' 时的触感反馈
+ *   P.moves                    可选：接着下的棋谱 [[x, y], …]，黑猫先、轮流下（抖音兴趣卡落地页用）
+ *   P.onChange(moves, winner)  可选：每次落子、重开后回调，用来存进度
  *   P.PetArt, P.Sfx            美术和音效模块
- * 返回 { onPress, onMove, onRelease, onCancel, onHover, onWheel, layout }，由平台把触摸 / 鼠标事件转进来。
+ * 返回 { onPress, onMove, onRelease, onCancel, onHover, onWheel, layout, suspend, resume }，由平台把触摸 / 鼠标事件转进来。
+ * suspend() 停下画面和白狗的思考；resume({ canvas, ctx }) 接着跑，页面回来后画布换了新的就传进来。
  * 触摸要带上手指 id（双指缩放用）：onPress(x, y, id) / onMove(x, y, id) / onRelease(x, y, isTouch, id) / onCancel(id)
  */
 (function (root) {
@@ -25,12 +28,28 @@ function createGame_(P) {
  */
 
 // ================= 平台适配（由调用方传入 P） =================
-const cv = P.canvas;
-const c = P.ctx;
+let cv = P.canvas;
+let c = P.ctx;
 const now = P.now;
 const sysSize = P.size;
 const safeTop = P.safeTop || (() => 0);
 const PetArt = P.PetArt, Sfx = P.Sfx;
+
+const ART = P.artBase == null ? 'art/' : P.artBase;
+const arts = {};
+function img(name) {
+  let a = arts[name];
+  if (!a) {
+    a = arts[name] = { im: null, ok: false };
+    if (P.loadImage) try { a.im = P.loadImage(ART + name, () => { a.ok = true; if (name === 'grass.jpg') tex = null; }); } catch (e) { }
+  }
+  return a.ok && a.im && a.im.width ? a.im : null;
+}
+const ART_FILES = ['bg.jpg', 'grass.jpg', 'frame.png', 'title.png', 'card.png', 'head_cat.png', 'head_dog.png', 'win_cat.png', 'win_dog.png', 'win_draw.png',
+  'icon_back.png', 'icon_sound.png', 'icon_muted.png', 'icon_restart.png', 'fx_ring.png', 'fx_sparkle.png', 'fx_star.png', 'fx_twinkle.png', 'fx_zz.png',
+  'fx_heart1.png', 'fx_heart2.png', 'fx_heart3.png', 'fx_heart4.png', 'fx_conf1.png', 'fx_conf2.png', 'fx_conf3.png', 'fx_conf4.png']
+  .concat([1, 2, 3, 4, 5].map(i => 'cat' + i + '.png'), [1, 2, 3, 4, 5].map(i => 'dog' + i + '.png'));
+ART_FILES.forEach(img);
 
 // ================= 规则 =================
 const N = 15;
@@ -221,7 +240,39 @@ function paw(x, y, s) {
 // ================= 棋子（美术在 pets.js） =================
 // 品种由连子数决定（1~5 子各是一个品种），固定用第一套阵容
 const LINEUP = 0;
-function drawPet(x, y, R, kind, tier, o) { PetArt.drawTier(c, x, y, R, kind, LINEUP, tier, o); }
+// 棋子只有一个头，居中放在格子里；贴图没加载好时用代码画的头顶上
+function drawPet(x, y, R, kind, tier, o) { if (!drawPetSprite(x, y, R, kind, tier, o || {})) PetArt.drawTier(c, x, y, R, kind, LINEUP, tier, Object.assign({}, o, { headOnly: true })); }
+// 脸宽占贴图宽的比例（猫的胡须伸在脸外面，不算在内），由 tools/prep_art.py 量出来
+const PET_FACE = { cat1: 0.863, cat2: 0.856, cat3: 0.839, cat4: 0.926, cat5: 0.967, dog1: 0.995, dog2: 0.994, dog3: 0.991, dog4: 0.989, dog5: 0.975 };
+const PET_FX = { 4: 'fx_twinkle.png', 5: 'fx_heart2.png' };
+const FACE_W = 2.1, FACE_H = 1.95; // 脸最宽、最高是半径的几倍
+function drawPetSprite(x, y, R, kind, tier, o) {
+  const n = (kind === CAT ? 'cat' : 'dog') + tier, im = img(n + '.png');
+  if (!im) return false;
+  const s = Math.min(FACE_W * R / (PET_FACE[n] * im.width), FACE_H * R / im.height), dw = im.width * s, dh = im.height * s;
+  const face = dw * PET_FACE[n], T = o.t || 0;
+  c.save(); c.translate(x, y + dh / 2);
+  if (o.alpha != null) c.globalAlpha *= o.alpha;
+  c.fillStyle = 'rgba(110,70,30,0.16)'; oval(0, -R * 0.02, face * 0.4 * (o.sx || 1), R * 0.13); c.fill();
+  c.scale(o.sx || 1, o.sy || 1);
+  const wp = (T % 6100) / 700, wig = o.still || wp >= 1 ? 0 : Math.sin(wp * Math.PI * 2) * 0.035 * (1 - wp);
+  c.rotate(wig);
+  c.drawImage(im, -dw / 2, -dh, dw, dh);
+  const fi = PET_FX[tier] && !o.still && img(PET_FX[tier]);
+  if (fi) {
+    const fxX = -face * 0.46, fxY = -dh * 0.84;
+    if (tier === 4) {
+      const k = 0.55 + 0.55 * Math.sin(T / 240), z = R * 0.5 * k;
+      c.save(); c.translate(fxX, fxY); c.rotate(T / 700); c.drawImage(fi, -z / 2, -z / 2, z, z); c.restore();
+    } else {
+      const f = (T % 1600) / 1600, z = R * 0.42 * (0.7 + 0.5 * f);
+      c.save(); c.globalAlpha *= f < 0.15 ? f / 0.15 : 1 - (f - 0.15) / 0.85;
+      c.translate(fxX + Math.sin(f * 7) * R * 0.08, fxY - f * R * 0.7); c.drawImage(fi, -z / 2, -z / 2, z, z * 0.85); c.restore();
+    }
+  }
+  c.restore();
+  return true;
+}
 const tierBreed = (kind, tier) => PetArt.breedOf(kind, PetArt.breedForTier(kind, LINEUP, tier));
 
 
@@ -231,11 +282,22 @@ function rng(seed) { return function () { seed = seed + 0x6D2B79F5 | 0; let t = 
 
 const THEME = { line: 'rgba(58,100,36,0.4)', star: 'rgba(52,90,30,0.72)', edge: '#8dbd5d', edgeTop: '#a9d67a', soil: '#b98d5e', soilDark: '#9c7347', shadow: 'rgba(90,70,40,0.3)' };
 let tex = null;
+const FR = { w: 720, h: 625, x0: 44, y0: 30, x1: 676, y1: 522, soil: 0.45 };
+const HOLE = [79,32,62,58,58,70,56,94,51,100,48,156,38,209,36,244,29,250,31,280,22,325,21,366,15,395,8,401,10,436,6,457,6,473,13,491,
+  28,509,62,523,118,522,127,523,138,529,180,526,190,522,220,522,235,525,322,522,352,526,376,526,418,521,440,521,471,526,505,521,538,521,572,528,
+  587,523,605,523,610,520,648,521,658,519,691,505,704,489,711,471,709,429,712,424,712,417,705,411,697,370,694,323,688,295,689,256,682,250,677,202,
+  669,162,666,127,667,96,661,90,656,61,639,32,631,23,617,22,600,16,540,13,463,16,452,10,436,13,432,17,358,14,228,16,192,13,156,15,
+  149,10,137,10,130,16,116,16,101,20];
+// 边框下宽上窄，下边比棋盘宽出一格多，草地要比棋盘四周各多铺 1.5 格才盖得住
+const texPad = () => 8 + L.board.cell * 1.5, texSize = () => L.board.size + texPad() * 2;
 // 贴图多画一些像素，镜头拉近时也清楚（最大 2048）
 function getTex() {
   if (tex) return tex;
-  const S = L.board.size + 16, px = Math.min(2048, Math.ceil(S * DPR * N / SPAN_START)), k = makeCanvas(px, px, 0), g = k.getContext('2d');
-  g.scale(px / S, px / S); paintGrass(g, S, rng(1234));
+  if (!P.makeCanvas) return img('grass.jpg');
+  const S = texSize(), px = Math.min(2048, Math.ceil(S * DPR * N / SPAN_START)), k = makeCanvas(px, px, 0), g = k.getContext('2d');
+  g.scale(px / S, px / S);
+  const gi = img('grass.jpg');
+  if (gi) g.drawImage(gi, 0, 0, S, S); else paintGrass(g, S, rng(1234));
   return (tex = k);
 }
 // 柔光斑：渐隐到同色透明（而不是透明黑），避免发灰
@@ -287,7 +349,7 @@ function paintGrass(g, S, r) {
 let G = createGame(), tiers = computeTiers(G.board);
 const mode = 'ai';              // 人机对战，你执黑猫
 let placedAt = {}, popAt = {}, nudgeAt = {}, lastMove = null, ghost = null;
-let aiTimer = null, aiThinking = false, winAt = 0, overlayHidden = false;
+let aiTimer = null, aiThinking = false, winAt = 0, overlayHidden = false, boardAt = now() + 150, thumpAt = -1e9, iconAt = {};
 let particles = [];
 let W, H, DPR, L;
 const FONT = '"PingFang SC","Microsoft YaHei","Hiragino Sans GB",sans-serif';
@@ -297,17 +359,22 @@ function layout() {
   cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR);
   if (P.onResize) P.onResize(W, H);
   // 平板/大屏：棋盘尽量撑满，只受屏幕高度和 1000px 上限约束；标题和图标跟着放大
-  const pad = 14, top0 = safeTop(), below = 24;
+  const pad = 14, top0 = safeTop();
   const ui0 = Math.max(1, Math.min(1.5, Math.min(W, H) / 560)), headerH = Math.round(64 * ui0);
-  const maxBoard = Math.min(Math.min(W, 1000) - pad * 2 - 16, H - top0 - headerH - below - 24);
-  const cell = Math.max(14, Math.floor(maxBoard / N)), size = cell * N;
+  const fw = FR.w / (FR.x1 - FR.x0), ftop = FR.y0 / (FR.y1 - FR.y0), fbot = (FR.h - FR.y1) / (FR.y1 - FR.y0) * FR.soil;
+  const turnH0 = Math.round(46 * ui0), room = H - top0 - headerH - 12;
+  const turnH = (room - turnH0) / (1 + ftop + fbot) >= (Math.min(W, 1000) - 6) / fw ? turnH0 : 0;
+  const maxS = Math.min((Math.min(W, 1000) - 6) / fw, (room - turnH) / (1 + ftop + fbot));
+  const cell = Math.max(14, Math.floor((maxS - 16) / N)), size = cell * N;
+  const below = Math.round((size + 16) * fbot) + turnH;
   const ui = Math.max(1, Math.min(1.5, size / 420));
   const colW = Math.min(W, size + pad * 2 + 16), x0 = (W - colW) / 2;
-  const total = headerH + size + below;
+  const total = headerH + Math.round((size + 16) * (1 + ftop)) + below;
   let y = top0 + Math.max(0, (H - top0 - total) / 2);
   L = { x0, colW, pad, ui, headerY: y, headerH };
   y += headerH;
-  L.board = { x: (W - size) / 2, y: y + 8, size, cell };
+  L.board = { x: (W - size) / 2, y: y + 8 + Math.round((size + 16) * ftop), size, cell };
+  L.turn = turnH ? { y: L.board.y + size + 8 + Math.round((size + 16) * fbot) + turnH * 0.5, h: turnH } : null;
   const iy = L.headerY + headerH * 0.44, ir = Math.round(18 * ui);
   tex = null;
   const muteX = P.exit ? x0 + pad + ir * 2 + Math.round(10 * ui) : x0 + pad;
@@ -384,25 +451,40 @@ function doPlace(x, y) {
   Sfx.place(G.board[y][x], tiers[y][x]);
   if (P.haptic && (G.winner || G.board[y][x] === CAT)) P.haptic(G.winner ? 'win' : 'place'); // 只在自己落子和分出胜负时轻振
   if (upTier >= 3 && !G.winner) Sfx.tierUp(upTier);
+  thumpAt = t + DROP_MS;
   if (G.winner || !inView(x, y)) holdUntil = 0; // 分出胜负、或这一手落在视野外：马上恢复视角
   if (G.winner) { winAt = t; overlayHidden = false; if (mode === 'ai') recordResult(G.winner); if (G.winner > 0) confetti(); Sfx.win(G.winner, 0.6); }
-  else if (mode === 'ai' && G.turn === DOG) {
-    aiThinking = true;
-    aiTimer = setTimeout(() => { aiTimer = null; aiThinking = false; const m = aiMove(G, aiLevel()); if (m) doPlace(m[0], m[1]); }, 520);
-  }
+  else if (mode === 'ai' && G.turn === DOG) think(520);
+  if (P.onChange) P.onChange(G.moves, G.winner);
   return true;
+}
+function think(ms) {
+  aiThinking = true;
+  aiTimer = setTimeout(() => { aiTimer = null; aiThinking = false; const m = aiMove(G, aiLevel()); if (m) doPlace(m[0], m[1]); }, ms);
+}
+// 接着下别处带来的棋谱：棋子按顺序落下，轮到白狗就让它想；已经分出胜负的只展示结果，不再记一次输赢
+function loadMoves(list) {
+  const t = now() + 450, gap = 45;
+  for (const [x, y] of list) if (!place(G, x, y)) break;
+  if (!G.moves.length) return;
+  tiers = computeTiers(G.board);
+  G.moves.forEach(([x, y], i) => { placedAt[y * N + x] = t + i * gap; });
+  lastMove = G.moves[G.moves.length - 1].slice(0, 2);
+  const end = t + G.moves.length * gap;
+  if (G.winner) winAt = end;
+  else if (G.turn === DOG) think(end - now() + 400);
 }
 function cancelAI() { if (aiTimer) clearTimeout(aiTimer); aiTimer = null; aiThinking = false; }
 // 返回 / 退出：小游戏里退出，网页里回到上一页
 function goBack() { if (P.exit) P.exit(); }
-function restart() { cancelAI(); G = createGame(); tiers = computeTiers(G.board); placedAt = {}; popAt = {}; nudgeAt = {}; lastMove = null; ghost = null; particles = []; holdUntil = 0; }
+function restart() { boardAt = now(); cancelAI(); G = createGame(); tiers = computeTiers(G.board); placedAt = {}; popAt = {}; nudgeAt = {}; lastMove = null; ghost = null; particles = []; holdUntil = 0; if (P.onChange) P.onChange(G.moves, 0); }
 
 // ================= 粒子 =================
 // 小爱心跟着棋盘走：位置用格坐标（grid: true），速度仍是像素
 function burst(x, y, n) {
   for (let i = 0; i < n; i++) {
     const a = (i / n) * Math.PI * 2, v = 60 + Math.random() * 40;
-    particles.push({ grid: true, x, y, ox: 0, oy: 0, vx: Math.cos(a) * v, vy: Math.sin(a) * v, g: 0, life: 0, max: 0.55, type: 'heart', color: '#ff9fb2', size: 4 + Math.random() * 2 });
+    particles.push({ grid: true, x, y, ox: 0, oy: 0, vx: Math.cos(a) * v, vy: Math.sin(a) * v, g: 0, life: 0, max: 0.55, type: 'heart', spr: 'fx_heart' + (1 + i % 4) + '.png', color: '#ff9fb2', size: 4 + Math.random() * 2 });
   }
 }
 // 落子：一圈白色涟漪 + 几颗小星星
@@ -410,14 +492,14 @@ function landFx(x, y) {
   particles.push({ grid: true, x, y, ox: 0, oy: 0, vx: 0, vy: 0, g: 0, life: 0, max: 0.42, type: 'ring', color: '#ffffff', size: 1 });
   for (let i = 0; i < 4; i++) {
     const a = Math.PI * (0.25 + i * 0.5) + (Math.random() - 0.5) * 0.5, v = 55 + Math.random() * 25;
-    particles.push({ grid: true, x, y, ox: 0, oy: 0, vx: Math.cos(a) * v, vy: Math.sin(a) * v, g: 0, life: 0, max: 0.45, type: 'star', color: '#fff8cf', size: 3 + Math.random() * 1.5 });
+    particles.push({ grid: true, x, y, ox: 0, oy: 0, vx: Math.cos(a) * v, vy: Math.sin(a) * v, g: 0, life: 0, max: 0.45, type: 'star', spr: i % 2 ? 'fx_star.png' : 'fx_sparkle.png', color: '#fff8cf', size: 3 + Math.random() * 1.5, rot: Math.random() * 6, vr: (Math.random() - 0.5) * 8 });
   }
 }
 function confetti() {
   const cols = ['#ff8fa3', '#ffd54d', '#8fd3ff', '#b9a7ff', '#9ee6a8'];
   for (let i = 0; i < 70; i++) {
     particles.push({ x: L.x0 + Math.random() * L.colW, y: -20 - Math.random() * 200, vx: (Math.random() - 0.5) * 40, vy: 60 + Math.random() * 80,
-      g: 30, life: 0, max: 4, type: Math.random() < 0.5 ? 'heart' : 'paw', color: cols[i % cols.length], size: 6 + Math.random() * 6,
+      g: 30, life: 0, max: 4, type: i % 2 ? 'heart' : 'paw', spr: i % 2 ? 'fx_heart' + (1 + i % 4) + '.png' : 'fx_conf' + (1 + (i >> 1) % 4) + '.png', color: cols[i % cols.length], size: 6 + Math.random() * 6,
       rot: Math.random() * 6, vr: (Math.random() - 0.5) * 3 });
   }
 }
@@ -430,7 +512,12 @@ function drawParticles() {
     c.save(); c.globalAlpha = Math.max(0, 1 - p.life / p.max); c.fillStyle = p.color;
     if (p.grid) c.translate(cx(p.x) + p.ox, cy(p.y) + p.oy); else c.translate(p.x, p.y);
     if (p.rot) c.rotate(p.rot);
-    if (p.type === 'ring') { const f = p.life / p.max; c.strokeStyle = p.color; c.lineWidth = Math.max(0.5, 3 * (1 - f)); c.beginPath(); c.arc(0, 0, cellPx() * (0.38 + 0.4 * f), 0, Math.PI * 2); c.stroke(); }
+    const sp = p.spr ? img(p.spr) : p.type === 'ring' ? img('fx_ring.png') : null;
+    if (sp) {
+      const f = p.life / p.max, z = p.type === 'ring' ? cellPx() * (0.38 + 0.4 * f) * 2.1 : p.size * 2.6 * (p.type === 'star' ? 1.2 - 0.5 * f : 1);
+      c.drawImage(sp, -z / 2, -z / 2 * sp.height / sp.width, z, z * sp.height / sp.width);
+    }
+    else if (p.type === 'ring') { const f = p.life / p.max; c.strokeStyle = p.color; c.lineWidth = Math.max(0.5, 3 * (1 - f)); c.beginPath(); c.arc(0, 0, cellPx() * (0.38 + 0.4 * f), 0, Math.PI * 2); c.stroke(); }
     else if (p.type === 'star') star4(0, 0, p.size); else if (p.type === 'heart') heart(0, 0, p.size); else paw(0, 0, p.size);
     c.restore();
   }
@@ -443,42 +530,66 @@ const jelly = (b, amp) => b <= 0 || b > 900 ? 0 : amp * Math.exp(-b / 150) * Mat
 const BG_PAWS = Array.from({ length: 18 }, (_, i) => [((i * 97) % 100) / 100, ((i * 61 + 13) % 100) / 100, (i % 5) * 0.6 - 1.2, 9 + (i * 7) % 9, i % 3]);
 const BG_DOTS = Array.from({ length: 9 }, (_, i) => [((i * 53 + 7) % 100) / 100, ((i * 37 + 29) % 100) / 100, 40 + (i * 23) % 70]);
 
-function drawBackground() {
-  const g = c.createLinearGradient(0, 0, 0, H); g.addColorStop(0, '#fff7ea'); g.addColorStop(0.55, '#ffeeda'); g.addColorStop(1, '#fddcc8');
-  c.fillStyle = g; c.fillRect(0, 0, W, H);
-  // 大大的柔和圆点 + 爪印、爱心、小星星
-  c.fillStyle = 'rgba(255,255,255,0.28)';
-  for (const [a, b, r] of BG_DOTS) { c.beginPath(); c.arc(a * W, b * H, r, 0, Math.PI * 2); c.fill(); }
-  for (const [a, b, r, sz, kind] of BG_PAWS) {
-    c.save(); c.translate(a * W, b * H); c.rotate(r);
+function drawBackground(t) {
+  const im = img('bg.jpg');
+  if (im) {
+    const k = Math.max(W / im.width, H / im.height) * 1.1, dw = im.width * k, dh = im.height * k;
+    c.drawImage(im, (W - dw) / 2 + Math.sin(t / 9000) * (dw - W) * 0.4, (H - dh) / 2 + Math.cos(t / 11000) * (dh - H) * 0.4, dw, dh);
+  } else {
+    const g = c.createLinearGradient(0, 0, 0, H); g.addColorStop(0, '#fff7ea'); g.addColorStop(0.55, '#ffeeda'); g.addColorStop(1, '#fddcc8');
+    c.fillStyle = g; c.fillRect(0, 0, W, H);
+    c.fillStyle = 'rgba(255,255,255,0.28)';
+    for (const [a, b, r] of BG_DOTS) { c.beginPath(); c.arc(a * W, b * H, r, 0, Math.PI * 2); c.fill(); }
+  }
+  BG_PAWS.forEach(([a, b, r, sz, kind], i) => {
+    const sp = 1 / (70000 + i * 5000), yy = (((b - t * sp) % 1) + 1) % 1;
+    c.save(); c.translate(a * W + Math.sin(t / 2300 + i) * 8, yy * (H + 40) - 20); c.rotate(r + Math.sin(t / 1700 + i * 2) * 0.3);
     if (kind === 0) { c.fillStyle = 'rgba(214,160,120,0.14)'; paw(0, 0, sz); }
     else if (kind === 1) { c.fillStyle = 'rgba(255,150,170,0.16)'; heart(0, 0, sz * 0.8); }
-    else { c.fillStyle = 'rgba(255,200,90,0.2)'; star4(0, 0, sz * 0.8); }
+    else { c.fillStyle = 'rgba(255,200,90,0.2)'; star4(0, 0, sz * 0.8 * (0.8 + 0.25 * Math.sin(t / 500 + i))); }
     c.restore();
-  }
+  });
 }
 function drawHeader(t) {
   const mid = W / 2, y = L.headerY;
   c.textAlign = 'center'; c.textBaseline = 'middle';
   const fs = Math.round(26 * L.ui), ty = y + L.headerH * 0.44;
-  c.font = 'bold ' + fs + 'px ' + FONT;
-  // 标题：白色描边 + 一点投影，两边各探出一只小猫小狗
-  c.lineJoin = 'round'; c.strokeStyle = 'rgba(214,160,120,0.35)'; c.lineWidth = fs * 0.3; c.strokeText('猫狗五子棋', mid, ty + fs * 0.07);
-  c.strokeStyle = '#ffffff'; c.lineWidth = fs * 0.24; c.strokeText('猫狗五子棋', mid, ty);
-  c.fillStyle = '#6b4a3a'; c.fillText('猫狗五子棋', mid, ty);
-  const hw = fs * 2.5, hr = fs * 0.44, hx = hw + hr * 1.7;
-  if (mid - hx - hr * 1.3 > L.icons.mute.x + L.icons.mute.w + 2) {
-    PetArt.draw(c, mid - hx, ty + hr * 0.1, hr, CAT, PetArt.breedForTier(CAT, LINEUP, 2), 3, { t, headOnly: true });
-    PetArt.draw(c, mid + hx, ty + hr * 0.1, hr, DOG, PetArt.breedForTier(DOG, LINEUP, 3), 3, { t: t + 2100, headOnly: true });
+  const ti = img('title.png');
+  if (ti) {
+    const left = L.icons.mute.x + L.icons.mute.w + 4, right = L.icons.restart.x - 4;
+    const avail = Math.min(right - mid, mid - left) * 2, th = Math.min(L.headerH * 0.95, avail * ti.height / ti.width), tw = th * ti.width / ti.height;
+    const s = 1 + 0.018 * Math.sin(t / 420);
+    c.save(); c.translate(mid, ty + th / 2 + Math.sin(t / 650) * th * 0.05); c.rotate(Math.sin(t / 1300) * 0.025); c.scale(s, 2 - s);
+    c.drawImage(ti, -tw / 2, -th, tw, th); c.restore();
+  } else {
+    c.font = 'bold ' + fs + 'px ' + FONT;
+    c.lineJoin = 'round'; c.strokeStyle = 'rgba(214,160,120,0.35)'; c.lineWidth = fs * 0.3; c.strokeText('猫狗五子棋', mid, ty + fs * 0.07);
+    c.strokeStyle = '#ffffff'; c.lineWidth = fs * 0.24; c.strokeText('猫狗五子棋', mid, ty);
+    c.fillStyle = '#6b4a3a'; c.fillText('猫狗五子棋', mid, ty);
+    const hw = fs * 2.5, hr = fs * 0.44, hx = hw + hr * 1.7;
+    if (mid - hx - hr * 1.3 > L.icons.mute.x + L.icons.mute.w + 2) {
+      PetArt.draw(c, mid - hx, ty + hr * 0.1, hr, CAT, PetArt.breedForTier(CAT, LINEUP, 2), 3, { t, headOnly: true });
+      PetArt.draw(c, mid + hx, ty + hr * 0.1, hr, DOG, PetArt.breedForTier(DOG, LINEUP, 3), 3, { t: t + 2100, headOnly: true });
+    }
   }
-  if (P.exit) drawIcon(L.icons.back, 'back', t); // 平台没有“退出”就不画返回键
-  drawIcon(L.icons.mute, muted ? 'muted' : 'sound', t);
-  drawIcon(L.icons.restart, 'restart', t);
+  if (P.exit) drawIcon(L.icons.back, 'back', t, 'back');
+  drawIcon(L.icons.mute, muted ? 'muted' : 'sound', t, 'mute');
+  drawIcon(L.icons.restart, 'restart', t, 'restart');
 }
-function drawIcon(b, kind, t) {
+function drawIcon(b, kind, t, id) {
+  const im = img('icon_' + kind + '.png');
+  if (im) {
+    const pop = iconAt[id] != null ? jelly(t - iconAt[id], 0.3) : 0, ph = b.x * 0.07;
+    const w = b.w * 1.15, h = w * im.height / im.width;
+    c.save(); c.translate(b.x + b.w / 2, b.y + b.h / 2 + w * 0.5 + Math.sin(t / 720 + ph) * 1.3);
+    c.rotate(Math.sin(t / 1100 + ph) * 0.05);
+    c.scale(1 + pop, 1 - pop);
+    c.drawImage(im, -w / 2, -w, w, h); c.restore();
+    return;
+  }
   const k = b.w / 36, x = 0, y = 0, r = 18;
-  c.save(); c.translate(b.x + b.w / 2, b.y + b.h / 2); c.scale(k, k); // 图标按 36px 画，再整体缩放
-  c.fillStyle = 'rgba(214,160,120,0.35)'; c.beginPath(); c.arc(x, y + 2.5, r, 0, Math.PI * 2); c.fill(); // 按钮底下一圈厚度
+  c.save(); c.translate(b.x + b.w / 2, b.y + b.h / 2); c.scale(k, k);
+  c.fillStyle = 'rgba(214,160,120,0.35)'; c.beginPath(); c.arc(x, y + 2.5, r, 0, Math.PI * 2); c.fill();
   c.fillStyle = '#fffdf8'; c.beginPath(); c.arc(x, y, r, 0, Math.PI * 2); c.fill();
   c.strokeStyle = '#efd2b4'; c.lineWidth = 1.5; c.stroke();
   c.strokeStyle = 'rgba(255,255,255,0.9)'; c.lineWidth = 1.5; c.beginPath(); c.arc(x, y, r - 2.5, Math.PI * 1.1, Math.PI * 1.9); c.stroke();
@@ -486,45 +597,54 @@ function drawIcon(b, kind, t) {
   c.beginPath();
   if (kind === 'back') { c.moveTo(x + 3, y - 7); c.lineTo(x - 4, y); c.lineTo(x + 3, y + 7); c.stroke(); }
   else if (kind === 'sound' || kind === 'muted') {
-    // 小喇叭：方块 + 喇叭口
     c.fillStyle = '#6b4a3a'; c.lineWidth = 2;
     c.moveTo(x - 9, y - 3.5); c.lineTo(x - 5, y - 3.5); c.lineTo(x + 1, y - 8.5); c.lineTo(x + 1, y + 8.5); c.lineTo(x - 5, y + 3.5); c.lineTo(x - 9, y + 3.5); c.closePath();
     c.fill(); c.stroke();
     c.lineWidth = 2.4; c.beginPath();
-    if (kind === 'sound') { // 两道声波
-      c.arc(x + 2, y, 5, -0.8, 0.8); c.stroke();
-      c.beginPath(); c.arc(x + 2, y, 9.5, -0.85, 0.85); c.stroke();
-    } else { // 静音：一个叉
-      c.moveTo(x + 5, y - 4.5); c.lineTo(x + 11, y + 4.5); c.moveTo(x + 11, y - 4.5); c.lineTo(x + 5, y + 4.5); c.stroke();
-    }
+    if (kind === 'sound') { c.arc(x + 2, y, 5, -0.8, 0.8); c.stroke(); c.beginPath(); c.arc(x + 2, y, 9.5, -0.85, 0.85); c.stroke(); }
+    else { c.moveTo(x + 5, y - 4.5); c.lineTo(x + 11, y + 4.5); c.moveTo(x + 11, y - 4.5); c.lineTo(x + 5, y + 4.5); c.stroke(); }
   }
   else {
     const a0 = -Math.PI * 0.35, a1 = Math.PI * 1.45, rr2 = 7.5;
     c.arc(x, y, rr2, a0, a1); c.stroke();
-    const ex = x + rr2 * Math.cos(a0), ey = y + rr2 * Math.sin(a0); // 箭头
+    const ex = x + rr2 * Math.cos(a0), ey = y + rr2 * Math.sin(a0);
     c.fillStyle = '#6b4a3a'; c.beginPath(); c.moveTo(ex + 4.5, ey - 4.5); c.lineTo(ex + 3.5, ey + 3.5); c.lineTo(ex - 3.5, ey - 1.5); c.closePath(); c.fill();
   }
   c.restore();
 }
+function boardMotion(t) {
+  const a = t - boardAt;
+  let dy = 0, q = jelly(t - thumpAt, 0.012);
+  if (a >= 0 && a < 260) { const f = a / 260; dy = -(1 - f * f) * L.board.size * 0.12; }
+  else if (a >= 260) q += jelly(a - 260, 0.05);
+  return { dy, q };
+}
 function drawBoard(t) {
   const { x, y, size, cell: cell0 } = L.board, cell = cellPx();
   const th = THEME, S = size + 16, bx = x - 8, by = y - 8;
-  // 一块厚厚的草皮：底下露出一圈泥土，上面是草地
-  const lip = Math.round(7 * L.ui);
-  c.save(); c.shadowColor = th.shadow; c.shadowBlur = 18; c.shadowOffsetY = 6;
-  c.fillStyle = th.soilDark; rr(bx, by + lip, S, S, 18); c.fill(); c.restore();
-  c.fillStyle = th.soil; rr(bx, by + lip - 2, S, S, 18); c.fill();
-  const eg = c.createLinearGradient(0, by, 0, by + S); eg.addColorStop(0, th.edgeTop); eg.addColorStop(1, th.edge);
-  c.fillStyle = eg; rr(bx, by, S, S, 18); c.fill();
-  // 里面的内容跟着镜头缩放移动，外框固定
-  c.save(); rr(bx, by, S, S, 18); c.clip();
-  const z = cell / cell0;
-  // 贴图四周比棋盘多 8px；铺满外框（镜头贴边时也不露底）
-  c.drawImage(getTex(), x - cam.l * cell - 8 * z, y - cam.t * cell - 8 * z, S * z, S * z);
+  const fr = img('frame.png'), bm = boardMotion(t);
+  c.save();
+  c.translate(W / 2, by + S); c.scale(1 + bm.q, 1 - bm.q); c.translate(-W / 2, -(by + S) + bm.dy);
+  const fsx = S / (FR.x1 - FR.x0), fsy = S / (FR.y1 - FR.y0), fx = bx - FR.x0 * fsx, fy = by - FR.y0 * fsy;
+  if (!fr) {
+    const lip = Math.round(7 * L.ui);
+    c.save(); c.shadowColor = th.shadow; c.shadowBlur = 18; c.shadowOffsetY = 6;
+    c.fillStyle = th.soilDark; rr(bx, by + lip, S, S, 18); c.fill(); c.restore();
+    c.fillStyle = th.soil; rr(bx, by + lip - 2, S, S, 18); c.fill();
+    const eg = c.createLinearGradient(0, by, 0, by + S); eg.addColorStop(0, th.edgeTop); eg.addColorStop(1, th.edge);
+    c.fillStyle = eg; rr(bx, by, S, S, 18); c.fill();
+  }
+  c.save();
+  if (fr) { c.beginPath(); for (let i = 0; i < HOLE.length; i += 2) c[i ? 'lineTo' : 'moveTo'](fx + HOLE[i] * fsx, fy + HOLE[i + 1] * fsy); c.closePath(); }
+  else rr(bx, by, S, S, 18);
+  c.clip();
+  const z = cell / cell0, grass = getTex();
+  if (grass) c.drawImage(grass, x - (cam.l * cell0 + texPad()) * z, y - (cam.t * cell0 + texPad()) * z, texSize() * z, texSize() * z);
+  else { c.fillStyle = '#b5dc85'; c.fillRect(bx - cell0, by - cell0, S + cell0 * 2, S + cell0 * 2); }
+  drawGrassLight(t, bx, by, S);
   c.strokeStyle = th.line; c.lineWidth = Math.min(1.6, z);
   c.beginPath();
   for (let i = 0; i < N; i++) {
-    // 停着时对齐像素更锐利，移动时不取整避免抖动
     const p = camMoving ? cx(i) : Math.round(cx(i)) + 0.5, q = camMoving ? cy(i) : Math.round(cy(i)) + 0.5;
     c.moveTo(p, cy(0)); c.lineTo(p, cy(N - 1)); c.moveTo(cx(0), q); c.lineTo(cx(N - 1), q);
   }
@@ -532,74 +652,173 @@ function drawBoard(t) {
   c.fillStyle = th.star;
   const m = (N - 1) / 2, s = 3, e = N - 4;
   [[s, s], [e, s], [m, m], [s, e], [e, e]].forEach(([i, j]) => { c.beginPath(); c.arc(cx(i), cy(j), Math.max(2, cell * 0.09), 0, Math.PI * 2); c.fill(); });
-
-  // 胜利连线
   if (G.winLine) {
     const a = G.winLine[0], b = G.winLine[G.winLine.length - 1];
     c.strokeStyle = 'rgba(255,200,60,' + (0.45 + 0.2 * Math.sin(t / 180)) + ')';
     c.lineWidth = cell * 0.85; c.lineCap = 'round';
     c.beginPath(); c.moveTo(cx(a[0]), cy(a[1])); c.lineTo(cx(b[0]), cy(b[1])); c.stroke();
   }
-  // 最后一手标记
   if (lastMove) {
     const lx = cx(lastMove[0]), ly = cy(lastMove[1]), lr = cell * (0.48 + 0.015 * Math.sin(t / 300));
     c.fillStyle = 'rgba(255,255,255,0.22)'; c.beginPath(); c.arc(lx, ly, lr, 0, Math.PI * 2); c.fill();
     c.strokeStyle = 'rgba(255,255,255,0.9)'; c.lineWidth = 3.5; c.stroke();
     c.strokeStyle = 'rgba(255,120,150,0.9)'; c.lineWidth = 2; c.stroke();
   }
-  // 棋子：每颗都是一只完整的猫/狗，品种和身体长度跟着连子数变
   const r = cell * 0.4;
   let wl = null;
   if (G.winLine) { wl = {}; G.winLine.forEach(([i, j], n) => { wl[j * N + i] = n; }); }
   for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
     const p = G.board[j][i]; if (!p) continue;
-    if (i < cam.l - 2 || j < cam.t - 2 || i > cam.l + cam.s + 1 || j > cam.t + cam.s + 1) continue; // 视野外不画
+    if (i < cam.l - 2 || j < cam.t - 2 || i > cam.l + cam.s + 1 || j > cam.t + cam.s + 1) continue;
     const k = j * N + i, tier = tiers[j][i];
-    // 呼吸：以脚底为支点，变高的同时变窄一点
     const br = 0.022 * Math.sin(t / 800 + i * 0.7 + j * 1.3);
     let sx = 1 - br * 0.6, sy = 1 + br, dy = 0, q = 0;
     const pa = placedAt[k];
+    if (pa != null && t < pa) continue; // 接着下的棋谱：一只一只落下来，还没轮到它
     if (pa != null && t - pa < 1100) {
       const a = t - pa;
-      if (a < DROP_MS) { const f = a / DROP_MS; dy = -cell * 0.5 * (1 - f * f); sx *= 0.86 + 0.08 * f; sy *= 1.14; c.globalAlpha = Math.min(1, f * 2.5); } // 从上面掉下来，拉得细长
-      else q += jelly(a - DROP_MS, 0.42); // 落地压扁，再弹回来
+      if (a < DROP_MS) { const f = a / DROP_MS; dy = -cell * 0.5 * (1 - f * f); sx *= 0.86 + 0.08 * f; sy *= 1.14; c.globalAlpha = Math.min(1, f * 2.5); }
+      else q += jelly(a - DROP_MS, 0.42);
     }
-    const pp = popAt[k]; if (pp != null) q -= jelly(t - pp, 0.26);      // 连子升级：往上一蹿
-    const nd = nudgeAt[k]; if (nd != null) q += jelly(t - nd, 0.1);    // 旁边有子落下：跟着晃一下
+    const pp = popAt[k]; if (pp != null) q -= jelly(t - pp, 0.26);
+    const nd = nudgeAt[k]; if (nd != null) q += jelly(t - nd, 0.1);
     sx *= 1 + q; sy *= 1 - q;
-    if (wl && wl[k] != null) { // 赢的那一排：挨个蹦起来
+    if (wl && wl[k] != null) {
       const ph = (t - winAt) / 190 - wl[k] * 0.9, up = Math.max(0, Math.sin(ph)), dn = Math.max(0, -Math.sin(ph));
       dy -= up * cell * 0.26; sx *= 1 - 0.07 * up + 0.1 * dn * dn; sy *= 1 + 0.1 * up - 0.12 * dn * dn;
     }
     drawPet(cx(i), cy(j) + dy, r, p, tier, { t: t + k * 137, sx, sy });
     c.globalAlpha = 1;
   }
-  // 鼠标悬停预览
   if (ghost && !G.board[ghost[1]][ghost[0]] && canHumanMove()) {
     G.board[ghost[1]][ghost[0]] = G.turn;
     const tier = tierAt(G.board, ghost[0], ghost[1]);
     G.board[ghost[1]][ghost[0]] = EMPTY;
     drawPet(cx(ghost[0]), cy(ghost[1]), r, G.turn, tier, { t, alpha: 0.5 });
   }
-  // 草地边缘往里一点点暗下去，像草皮的厚度
-  c.strokeStyle = 'rgba(70,120,45,0.16)'; c.lineWidth = 12; rr(bx, by, S, S, 18); c.stroke();
+  if (!fr) { c.strokeStyle = 'rgba(70,120,45,0.16)'; c.lineWidth = 12; rr(bx, by, S, S, 18); c.stroke(); }
   c.restore();
-  c.strokeStyle = 'rgba(255,255,255,0.5)'; c.lineWidth = 2; rr(bx + 1, by + 1, S - 2, S - 2, 17); c.stroke();
+  if (fr) {
+    const sh = (FR.h - FR.y1) * fsy * FR.soil;
+    c.drawImage(fr, 0, 0, FR.w, FR.y1, fx, fy, FR.w * fsx, FR.y1 * fsy);
+    c.drawImage(fr, 0, FR.y1, FR.w, FR.h - FR.y1, fx, fy + FR.y1 * fsy - 0.5, FR.w * fsx, sh);
+  } else { c.strokeStyle = 'rgba(255,255,255,0.5)'; c.lineWidth = 2; rr(bx + 1, by + 1, S - 2, S - 2, 17); c.stroke(); }
+  c.restore();
+}
+function drawGrassLight(t, bx, by, S) {
+  for (let k = 0; k < 3; k++) {
+    const px = bx + ((((t / (26000 + k * 9000) + k * 0.37) % 1) * 1.6) - 0.3) * S, py = by + (0.18 + 0.32 * k) * S + Math.sin(t / 5000 + k) * S * 0.06, r = S * (0.22 + 0.06 * k);
+    const g = c.createRadialGradient(px, py, 0, px, py, r);
+    const col = k === 1 ? '255,250,210' : '60,110,40';
+    g.addColorStop(0, 'rgba(' + col + ',' + (k === 1 ? 0.16 : 0.09) + ')'); g.addColorStop(1, 'rgba(' + col + ',0)');
+    c.fillStyle = g; c.fillRect(px - r, py - r, r * 2, r * 2);
+  }
+  const ph = (t % 8000) / 8000;
+  if (ph < 0.4) {
+    const u = bx - S * 0.5 + ph / 0.4 * S * 2, g = c.createLinearGradient(u - S * 0.25, by, u + S * 0.25, by + S * 0.5);
+    g.addColorStop(0, 'rgba(255,255,230,0)'); g.addColorStop(0.5, 'rgba(255,255,230,0.13)'); g.addColorStop(1, 'rgba(255,255,230,0)');
+    c.fillStyle = g; c.fillRect(bx, by, S, S);
+  }
+}
+function drawTurn(t) {
+  if (!L.turn) return;
+  const y = L.turn.y + boardMotion(t).dy, h = L.turn.h, mid = W / 2;
+  [[CAT, 'head_cat.png', -1], [DOG, 'head_dog.png', 1]].forEach(([side, name, dir]) => {
+    const im = img(name);
+    const on = G.winner ? G.winner === side : G.turn === side, win = G.winner === side;
+    const ph = t / (win ? 180 : 260) + (side === DOG ? 1.3 : 0);
+    const hop = on ? Math.abs(Math.sin(ph)) * h * (win ? 0.22 : 0.1) : 0;
+    const think = side === DOG && aiThinking ? Math.sin(t / 150) * 0.18 : 0;
+    const sz = h * (on ? 0.95 : 0.7) * (1 + 0.03 * Math.sin(t / 600 + dir));
+    const hx = mid + dir * h * 1.15;
+    c.save(); c.globalAlpha = on ? 1 : 0.5;
+    c.fillStyle = 'rgba(110,70,30,0.15)'; oval(hx, y + h * 0.45, sz * 0.32 * (1 - hop / h), h * 0.07); c.fill();
+    c.translate(hx, y + h * 0.42 - hop); c.rotate(think + Math.sin(t / 900 + dir) * 0.06);
+    if (im) { const w = sz, hh = sz * im.height / im.width; c.drawImage(im, -w / 2, -hh, w, hh); }
+    else PetArt.draw(c, 0, -sz * 0.45, sz * 0.4, side, PetArt.breedForTier(side, LINEUP, side === CAT ? 2 : 3), 3, { t, headOnly: true });
+    c.restore();
+  });
+  if (!G.winner) {
+    c.fillStyle = 'rgba(107,74,58,0.55)';
+    for (let k = 0; k < 3; k++) { c.beginPath(); c.arc(mid - 8 + k * 8, y + Math.sin(t / 200 - k * 0.8) * 2.5, 2.4, 0, Math.PI * 2); c.fill(); }
+  }
+}
+function drawWinArt(t, tt, x, y, w, h) {
+  const cxm = x + w / 2, base = y + h * 0.7;
+  if (G.winner === CAT) {
+    const im = img('win_cat.png'); if (!im) return false;
+    const dh = h * 0.6, dw = dh * im.width / im.height, s = 1 + 0.025 * Math.sin(tt / 380);
+    c.save(); c.translate(cxm, base); c.rotate(Math.sin(tt / 650) * 0.05); c.scale(2 - s, s); c.drawImage(im, -dw / 2, -dh, dw, dh); c.restore();
+    const hi = img('fx_heart3.png');
+    if (hi) for (let k = 0; k < 4; k++) {
+      const f = ((tt / 1800) + k / 4) % 1, z = w * 0.07 * (0.6 + f * 0.6);
+      c.save(); c.globalAlpha *= f < 0.2 ? f / 0.2 : 1 - (f - 0.2) / 0.8;
+      c.translate(cxm + (k % 2 ? 1 : -1) * w * (0.2 + 0.05 * Math.sin(f * 6 + k)), base - h * (0.2 + f * 0.45)); c.rotate(Math.sin(f * 5 + k) * 0.3);
+      c.drawImage(hi, -z / 2, -z / 2, z, z * hi.height / hi.width); c.restore();
+    }
+    return true;
+  }
+  if (G.winner === DOG) {
+    const im = img('win_dog.png'); if (!im) return false;
+    const dw = w * 0.78, dh = dw * im.height / im.width, b = Math.sin(tt / 700);
+    c.save(); c.translate(cxm, base); c.rotate(Math.sin(tt / 1900) * 0.04); c.scale(1 - 0.015 * b, 1 + 0.04 * b); c.drawImage(im, -dw / 2, -dh, dw, dh); c.restore();
+    const zi = img('fx_zz.png');
+    if (zi) for (let k = 0; k < 2; k++) {
+      const f = ((tt / 2400) + k / 2) % 1, z = w * 0.1 * (0.5 + f);
+      c.save(); c.globalAlpha *= f < 0.15 ? f / 0.15 : 1 - (f - 0.15) / 0.85;
+      c.translate(cxm - dw * 0.3 - f * w * 0.12, base - dh * 0.75 - f * h * 0.25); c.rotate(-0.2 + Math.sin(f * 6) * 0.15);
+      c.drawImage(zi, -z / 2, -z / 2, z, z * zi.height / zi.width); c.restore();
+    }
+    return true;
+  }
+  const im = img('win_draw.png'); if (!im) return false;
+  const dw = w * 0.74, dh = dw * im.height / im.width, hop = Math.max(0, Math.sin(tt / 260)) * (Math.floor(tt / (260 * Math.PI)) % 3 === 0 ? h * 0.03 : 0);
+  c.save(); c.translate(cxm, base - hop); c.rotate(Math.sin(tt / 800) * 0.05); c.drawImage(im, -dw / 2, -dh, dw, dh); c.restore();
+  const hi = img('fx_heart1.png');
+  if (hi) { const f = (tt % 2000) / 2000, z = w * 0.08 * (0.4 + f); c.save(); c.globalAlpha *= 1 - f; c.translate(cxm, base - dh * (0.85 + f * 0.3)); c.drawImage(hi, -z / 2, -z / 2, z, z * hi.height / hi.width); c.restore(); }
+  return true;
 }
 function drawOverlay(t) {
   L.card = null;
   if (!G.winner || overlayHidden || t - winAt < 700) return;
-  const a = Math.min(1, (t - winAt - 700) / 250);
+  const a = Math.min(1, (t - winAt - 700) / 250), ci = img('card.png');
   c.fillStyle = 'rgba(60,35,20,' + 0.35 * a + ')'; c.fillRect(0, 0, W, H);
-  // 结算卡：上面是胜利方的开心动画，下面只有一个“再来一局”
-  // 卡片按 280×236 设计，平板上整体放大 L.ui 倍
-  const u = L.ui, ccy = L.board.y + L.board.size / 2;
+  const u = L.ui, ccy = L.board.y + L.board.size / 2, tt = t - winAt;
+  if (ci) {
+    const w = Math.min(270, L.colW / u - 40), h = w * ci.height / ci.width, x = (W - w) / 2, y = ccy - h / 2;
+    const pa = (t - winAt - 700) / 520, pop = pa < 1 ? 1 + Math.sin(pa * Math.PI * 1.5) * Math.exp(-pa * 3) * 0.35 - (1 - Math.min(1, pa * 3)) * 0.4 : 1;
+    const fl = Math.sin(t / 900) * 2.5;
+    c.save(); c.globalAlpha = a;
+    c.translate(W / 2, ccy); c.scale(u * pop, u * pop); c.translate(-W / 2, -ccy + fl);
+    c.drawImage(ci, x, y, w, h);
+    c.save(); rr(x + w * 0.03, y + w * 0.03, w * 0.94, h * 0.66, 18); c.clip();
+    c.save(); c.translate(W / 2, y + h * 0.4); c.rotate(t / 4200);
+    c.fillStyle = G.winner === CAT ? 'rgba(255,214,110,0.2)' : G.winner === DOG ? 'rgba(150,205,255,0.2)' : 'rgba(255,170,190,0.18)';
+    for (let k = 0; k < 10; k++) { c.rotate(Math.PI / 5); c.beginPath(); c.moveTo(0, 0); c.lineTo(-w * 0.07, -w); c.lineTo(w * 0.07, -w); c.closePath(); c.fill(); }
+    c.restore(); c.restore();
+    if (!drawWinArt(t, tt, x, y, w, h)) {
+      if (G.winner === CAT) PetArt.drawCatLick(c, W / 2 - 12, y + h * 0.4, 40, PetArt.breedForTier(CAT, LINEUP, 5), tt);
+      else if (G.winner === DOG) PetArt.drawDogSleep(c, W / 2 - 18, y + h * 0.42, 36, PetArt.breedForTier(DOG, LINEUP, 5), tt);
+      else { drawPet(W / 2 - 50, y + h * 0.45, 28, CAT, 3, { t }); drawPet(W / 2 + 40, y + h * 0.45, 28, DOG, 3, { t }); }
+    }
+    const BX = 148 / 480, BY = 394 / 526, BW = 184 / 480, BH = 66 / 526;
+    const bw = w * BW, bh = h * BH, bx = x + w * BX, by = y + h * BY, ps = 1 + 0.04 * Math.sin(t / 240) + jelly(t - (iconAt.card || -1e9), 0.2);
+    c.save(); c.translate(bx + bw / 2, by + bh / 2); c.scale(ps, 2 - ps);
+    c.drawImage(ci, 140, 388, 200, 84, -bw / 2 - w * 8 / 480, -bh / 2 - h * 6 / 526, w * 200 / 480, h * 84 / 526);
+    c.font = 'bold ' + Math.round(bh * 0.42) + 'px ' + FONT; c.textAlign = 'center'; c.textBaseline = 'middle';
+    c.lineJoin = 'round'; c.strokeStyle = 'rgba(214,90,120,0.6)'; c.lineWidth = 3; c.strokeText('再来一局', 0, -bh * 0.04);
+    c.fillStyle = '#fff'; c.fillText('再来一局', 0, -bh * 0.04);
+    c.restore();
+    c.restore();
+    const sx = v => W / 2 + (v - W / 2) * u, sy = v => ccy + (v - ccy) * u;
+    L.card = { x: sx(x), y: sy(y), w: w * u, h: h * u, btn: { x: sx(bx), y: sy(by), w: bw * u, h: bh * u } };
+    return;
+  }
   const w = Math.min(280, L.colW / u - 48), h = 236, x = (W - w) / 2, y = ccy - h / 2;
   c.save(); c.globalAlpha = a;
   c.translate(W / 2, ccy); c.scale(u, u); c.translate(-W / 2, -ccy);
-  c.fillStyle = 'rgba(120,70,40,0.22)'; rr(x, y + 6, w, h, 24); c.fill(); // 卡片的厚度
+  c.fillStyle = 'rgba(120,70,40,0.22)'; rr(x, y + 6, w, h, 24); c.fill();
   c.fillStyle = '#fffaf2'; rr(x, y, w, h, 24); c.fill(); c.strokeStyle = '#f0cfa8'; c.lineWidth = 2; c.stroke();
-  // 卡片里：赢了有一圈慢慢转的阳光，四角撒几个爪印
   c.save(); rr(x + 2, y + 2, w - 4, h - 4, 22); c.clip();
   if (G.winner === CAT) {
     c.save(); c.translate(W / 2, y + 84); c.rotate(t / 4200); c.fillStyle = 'rgba(255,214,110,0.22)';
@@ -610,12 +829,11 @@ function drawOverlay(t) {
   [[18, 20, -0.5], [w - 20, 26, 0.5], [22, h - 22, 0.3], [w - 22, h - 26, -0.4]].forEach(([px, py, a]) => { c.save(); c.translate(x + px, y + py); c.rotate(a); paw(0, 0, 9); c.restore(); });
   c.restore();
   c.fillStyle = 'rgba(240,210,170,0.35)'; c.beginPath(); c.ellipse ? c.ellipse(W / 2, y + 128, w * 0.36, 10, 0, 0, Math.PI * 2) : c.arc(W / 2, y + 128, 10, 0, Math.PI * 2); c.fill();
-  const tt = t - winAt;
   if (G.winner === CAT) PetArt.drawCatLick(c, W / 2 - 12, y + 84, 40, PetArt.breedForTier(CAT, LINEUP, 5), tt);
   else if (G.winner === DOG) PetArt.drawDogSleep(c, W / 2 - 18, y + 88, 36, PetArt.breedForTier(DOG, LINEUP, 5), tt);
-  else { drawPet(W / 2 - 50, y + 92, 28, CAT, 3, { t }); drawPet(W / 2 + 40, y + 92, 28, DOG, 3, { t }); } // 平局：并排坐着
+  else { drawPet(W / 2 - 50, y + 92, 28, CAT, 3, { t }); drawPet(W / 2 + 40, y + 92, 28, DOG, 3, { t }); }
   const bw = 160, bx = W / 2 - bw / 2, by = y + 160;
-  c.fillStyle = '#e8798f'; rr(bx, by + 4, bw, 50, 25); c.fill(); // 按钮的厚度
+  c.fillStyle = '#e8798f'; rr(bx, by + 4, bw, 50, 25); c.fill();
   const bg = c.createLinearGradient(0, by, 0, by + 50); bg.addColorStop(0, '#ffb5c4'); bg.addColorStop(1, '#ff93a8');
   c.fillStyle = bg; rr(bx, by, bw, 50, 25); c.fill();
   c.fillStyle = 'rgba(255,255,255,0.35)'; rr(bx + 10, by + 5, bw - 20, 14, 7); c.fill();
@@ -631,8 +849,22 @@ function frame() {
   const t = now(), dt = Math.min(0.05, (t - lastT) / 1000); lastT = t;
   stepParticles(dt); stepCam(t, dt);
   c.setTransform(DPR, 0, 0, DPR, 0, 0);
-  drawBackground(); drawHeader(t); drawBoard(t); drawParticles(); drawOverlay(t);
-  P.raf(frame);
+  drawBackground(t); drawHeader(t); drawBoard(t); drawTurn(t); drawParticles(); drawOverlay(t);
+}
+let loop = 0; // 每次开跑换一个号，旧的循环发现号变了就停
+function run() {
+  const id = ++loop, tick = () => { if (id !== loop) return; frame(); P.raf(tick); };
+  lastT = now(); P.raf(tick);
+}
+function suspend() {
+  loop++;
+  if (aiTimer) { clearTimeout(aiTimer); aiTimer = null; }
+}
+function resume(surface) {
+  if (surface) { cv = surface.canvas; c = surface.ctx; tex = null; ART_FILES.forEach(name => { delete arts[name]; img(name); }); }
+  fingers = {}; pressPt = null; pinched = false;
+  layout(); run();
+  if (aiThinking && !aiTimer) think(520);
 }
 
 // ================= 输入 =================
@@ -686,10 +918,11 @@ function onWheel(px, py, dy) {
   zoomCam(px, py, px, py, Math.exp(-clamp(dy, -120, 120) * 0.002)); ghost = null; holdUntil = now() + HOLD_MS;
 }
 function onDown(px, py, p) {
-  if (L.card) { if (hit(L.card.btn, px, py)) restart(); else if (!hit(L.card, px, py)) overlayHidden = true; return; }
-  if (P.exit && hit(L.icons.back, px, py)) { goBack(); return; }
-  if (hit(L.icons.mute, px, py)) { toggleMute(); return; }
-  if (hit(L.icons.restart, px, py)) { // 点一下就重开
+  if (L.card) { if (hit(L.card.btn, px, py)) { iconAt.card = now(); restart(); } else if (!hit(L.card, px, py)) overlayHidden = true; return; }
+  if (P.exit && hit(L.icons.back, px, py)) { iconAt.back = now(); goBack(); return; }
+  if (hit(L.icons.mute, px, py)) { iconAt.mute = now(); toggleMute(); return; }
+  if (hit(L.icons.restart, px, py)) {
+    iconAt.restart = now(); // 点一下就重开
     if (G.moves.length && !G.winner && mode === 'ai') recordResult(DOG); // 中途重开算输，防止快输时重开躲降级
     restart();
     return;
@@ -701,10 +934,11 @@ function onDown(px, py, p) {
 }
 function onHover(px, py) { const p = cellAt(px, py); ghost = p && canHumanMove() && !G.board[p[1]][p[0]] ? p : null; }
 
+if (P.moves) loadMoves(P.moves);
 layout();
-P.raf(frame);
+run();
 Sfx.greet(); // 进游戏 / 刷新时的开场音
-return { onPress, onMove, onRelease, onCancel, onHover, onWheel, layout };
+return { onPress, onMove, onRelease, onCancel, onHover, onWheel, layout, suspend, resume };
 }
 if (typeof module !== 'undefined' && module.exports) module.exports = { createCatDogGomoku: createGame_ };
 root.createCatDogGomoku = createGame_;

@@ -1,6 +1,9 @@
 import json, os, sys
+from concurrent.futures import ProcessPoolExecutor
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
+
+import cut_heads
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC = os.path.join(ROOT, 'imgs')
@@ -102,13 +105,22 @@ def punch(im):
     return out, {'poly': poly, 'rect': list(best[1:])}
 
 
+def pet_head(item):
+    # 原图是趴着的整只，棋子只用头
+    name, h = item
+    head, (left, right) = cut_heads.cut(name, trim(key(load(h)), 0))
+    box = trim(head)
+    save_png(fit(box, w=300, h=300), name)
+    return name, fit(box, w=300, h=300).size, round((right - left) / box.width, 3)
+
+
 def main():
     os.makedirs(OUT, exist_ok=True)
     meta = {}
-    for name, h in PETS.items():
-        im = fit(trim(key(load(h))), h=300)
-        save_png(im, name)
-        meta[name] = [im.width, im.height]
+    with ProcessPoolExecutor(4) as pool:
+        for name, size, face in pool.map(pet_head, PETS.items()):
+            meta[name] = list(size)
+            meta[name + '_face'] = face  # 不算胡须的脸宽占图宽的比例，填进 game-core.js 的 PET_FACE
     for name, (h, w) in KEYED.items():
         im = fit(trim(key(load(h))), w=w)
         save_png(im, name)
@@ -139,4 +151,5 @@ def main():
         json.dump(meta, f, indent=1, sort_keys=True)
 
 
-main()
+if __name__ == '__main__':
+    main()
