@@ -278,12 +278,17 @@ function rng(seed) { return function () { seed = seed + 0x6D2B79F5 | 0; let t = 
 const THEME = { line: 'rgba(58,100,36,0.4)', star: 'rgba(52,90,30,0.72)', edge: '#8dbd5d', edgeTop: '#a9d67a', soil: '#b98d5e', soilDark: '#9c7347', shadow: 'rgba(90,70,40,0.3)' };
 let tex = null;
 const FR = { w: 720, h: 625, x0: 44, y0: 30, x1: 676, y1: 522, soil: 0.45 };
-const HOLE = [81,36,65,60,60,84,54,108,53,132,51,156,47,180,42,204,40,228,32,252,34,276,30,300,26,324,24,348,23,372,18,396,13,420,11,444,9,468,18,492,51,516,137,525,
-  655,516,697,492,708,468,706,444,709,420,700,396,695,372,692,348,691,324,686,300,686,276,679,252,677,228,674,204,669,180,666,156,664,132,663,108,657,84,652,60,637,36,450,14];
+const HOLE = [79,32,62,58,58,70,56,94,51,100,48,156,38,209,36,244,29,250,31,280,22,325,21,366,15,395,8,401,10,436,6,457,6,473,13,491,
+  28,509,62,523,118,522,127,523,138,529,180,526,190,522,220,522,235,525,322,522,352,526,376,526,418,521,440,521,471,526,505,521,538,521,572,528,
+  587,523,605,523,610,520,648,521,658,519,691,505,704,489,711,471,709,429,712,424,712,417,705,411,697,370,694,323,688,295,689,256,682,250,677,202,
+  669,162,666,127,667,96,661,90,656,61,639,32,631,23,617,22,600,16,540,13,463,16,452,10,436,13,432,17,358,14,228,16,192,13,156,15,
+  149,10,137,10,130,16,116,16,101,20];
+// 边框下宽上窄，下边比棋盘宽出一格多，草地要比棋盘四周各多铺 1.5 格才盖得住
+const texPad = () => 8 + L.board.cell * 1.5, texSize = () => L.board.size + texPad() * 2;
 // 贴图多画一些像素，镜头拉近时也清楚（最大 2048）
 function getTex() {
   if (tex) return tex;
-  const S = L.board.size + 16, px = Math.min(2048, Math.ceil(S * DPR * N / SPAN_START)), k = makeCanvas(px, px, 0), g = k.getContext('2d');
+  const S = texSize(), px = Math.min(2048, Math.ceil(S * DPR * N / SPAN_START)), k = makeCanvas(px, px, 0), g = k.getContext('2d');
   g.scale(px / S, px / S);
   const gi = img('grass.jpg');
   if (gi) g.drawImage(gi, 0, 0, S, S); else paintGrass(g, S, rng(1234));
@@ -614,7 +619,7 @@ function drawBoard(t) {
   else rr(bx, by, S, S, 18);
   c.clip();
   const z = cell / cell0;
-  c.drawImage(getTex(), x - cam.l * cell - 8 * z, y - cam.t * cell - 8 * z, S * z, S * z);
+  c.drawImage(getTex(), x - (cam.l * cell0 + texPad()) * z, y - (cam.t * cell0 + texPad()) * z, texSize() * z, texSize() * z);
   drawGrassLight(t, bx, by, S);
   c.strokeStyle = th.line; c.lineWidth = Math.min(1.6, z);
   c.beginPath();
