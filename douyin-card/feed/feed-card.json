@@ -1,0 +1,25 @@
+{
+  "AppID": "ttabd0dd6d35a5e40f01",
+  "CardAppID": "tt8bdafd6715afc40722",
+  "PlanName": "信息流推荐 - 猫狗五子棋",
+  "TemplateType": 5,
+  "TemplateStyleType": 6,
+  "DataFetchMode": "dynamic",
+  "CardBackgroundUrl": "https://lf-aihub.douyinpic.com/obj/developer/card_7722700048580168463_ext/2da5fa217052.png",
+  "BgMusicUrl": "https://p9-dy.byteimg.com/obj/592c0008939ecf3a46bc",
+  "Button": "来下一盘",
+  "RecommendReasonPrefix": "和白狗",
+  "RecommendReasonSuffix": "下五子棋",
+  "PrimaryColor": "#3a8a54",
+  "ContentInfoList": [
+    {
+      "PageIndex": "pages/index/index",
+      "PageURL": "https://www.iesdouyin.com/share/microapp/?token=Q0Q2NUY0OTBBRjE3NzZqdmxwZzFh&share_channel=copy"
+    }
+  ],
+  "BgmConfig": {
+    "auto_play": true,
+    "landing_behavior": "pause",
+    "bgm_ducking_volume": 0.2
+  }
+}

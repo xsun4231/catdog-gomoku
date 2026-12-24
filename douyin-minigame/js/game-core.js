@@ -12,7 +12,10 @@
  *   P.onResize(W, H)           可选：布局后回调
  *   P.haptic(kind)             可选：'place' / 'win' 时的触感反馈
  *   P.moves                    可选：接着下的棋谱 [[x, y], …]，黑猫先、轮流下（抖音兴趣卡落地页用）
- *   P.onChange(moves, winner)  可选：每次落子、重开后回调，用来存进度
+ *   P.opening                  可选：棋谱里有几手是开局自动摆好的，不算玩家下的，也不能悔掉
+ *   P.undoLeft                 可选：接着下的这一局还能悔几次
+ *   P.startLevel               可选：本机还没有难度记录时，从第几级开始
+ *   P.onChange(moves, winner, { opening, undoLeft })  可选：每次落子、悔棋、重开后回调，用来存进度
  *   P.PetArt, P.Sfx            美术和音效模块
  * 返回 { onPress, onMove, onRelease, onCancel, onHover, onWheel, layout, suspend, resume }，由平台把触摸 / 鼠标事件转进来。
  * suspend() 停下画面和白狗的思考；resume({ canvas, ctx }) 接着跑，页面回来后画布换了新的就传进来。
@@ -37,6 +40,7 @@ const PetArt = P.PetArt, Sfx = P.Sfx;
 
 const ART = P.artBase == null ? 'art/' : P.artBase;
 const arts = {};
+let tex = null;
 function img(name) {
   let a = arts[name];
   if (!a) {
@@ -56,6 +60,7 @@ const N = 15;
 const EMPTY = 0, CAT = 1, DOG = 2;           // 黑猫先手，白狗后手
 const DIRS = [[1, 0], [0, 1], [1, 1], [1, -1]];
 const NAME = { [CAT]: '黑猫', [DOG]: '白狗' };
+const RESULT = { [CAT]: '黑猫赢啦', [DOG]: '白狗赢了', [-1]: '谁也没赢' };
 
 function createGame() {
   return { board: Array.from({ length: N }, () => new Array(N).fill(EMPTY)), turn: CAT, moves: [], winner: 0, winLine: null };
@@ -126,14 +131,15 @@ const store = {
   set(k, v) { try { P.store.set(k, v); } catch (e) { } },
 };
 // ---- 难度：0~10 级，5 级 = 原来的 AI。不在界面上显示 ----
-// 0~4：防守权重降低、偶尔“没看见”对手的威胁；6~10：在候选点上做 2~4 步的 alpha-beta 搜索
+// 0~4：防守权重降低、偶尔“没看见”对手的威胁；6~10：在候选点上做 2~6 步的 alpha-beta 搜索
 function aiParams(lv) {
   return {
     defW: lv < 5 ? 0.55 + 0.09 * lv : 1,
     blunder: lv < 5 ? [0.42, 0.34, 0.25, 0.17, 0.08][lv] : 0,
     seeWin: lv <= 1 ? 0.8 : 1,
-    depth: [0, 0, 0, 0, 0, 0, 2, 2, 3, 4, 4][lv],
-    width: [0, 0, 0, 0, 0, 0, 7, 10, 9, 9, 11][lv],
+    // 只用偶数步：奇数步停在自己落子之后，看不到对方接着连成两头空的四只
+    depth: [0, 0, 0, 0, 0, 0, 2, 2, 4, 4, 6][lv],
+    width: [0, 0, 0, 0, 0, 0, 10, 7, 8, 6, 4][lv], // 候选点少一点反而更准，用自我对局量过
   };
 }
 function rankMoves(b, me, defW, noise) {
@@ -149,14 +155,15 @@ function rankMoves(b, me, defW, noise) {
 // 整盘评估：数每个 5 格窗口里只有一方棋子的情况，子越多分越高（自然覆盖跳三、跳四）
 const WIN_W = [0, 1, 12, 150, 3000, 1e7];
 function evalBoard(b, side) {
-  let ms = 0, os = 0, myFour = false;
+  let ms = 0, os = 0, myFour = false, opFour = 0;
   for (const [dx, dy] of DIRS) for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
     const ex = x + dx * 4, ey = y + dy * 4; if (!inB(ex, ey)) continue;
     let m = 0, o = 0;
     for (let k = 0; k < 5; k++) { const v = b[y + dy * k][x + dx * k]; if (v === side) m++; else if (v) o++; }
-    if (m && !o) { ms += WIN_W[m]; if (m === 4) myFour = true; } else if (o && !m) os += WIN_W[o];
+    if (m && !o) { ms += WIN_W[m]; if (m === 4) myFour = true; } else if (o && !m) { os += WIN_W[o]; if (o === 4) opFour++; }
   }
   if (myFour) return 5e6; // 轮到自己且有冲四：下一手就赢
+  if (opFour > 1) return -4e6; // 对方有两处冲四，只能堵一处
   return ms * 1.2 - os;
 }
 const fives = (b, x, y) => DIRS.some(([dx, dy]) => runThrough(b, x, y, dx, dy).length >= 5);
@@ -196,8 +203,9 @@ function aiMove(g, lv) {
   return [list[0].x, list[0].y];
 }
 
-// ---- 难度进度：赢 1 局 +1，每 2 点升 1 级（10 胜到 5 级、20 胜到 10 级）；输一局降 4 级 ----
-let aiProgress = Math.max(0, Math.min(20, parseInt(store.get('ai-progress'), 10) || 0));
+// ---- 难度进度：赢 1 局 +1，每 2 点升 1 级（10 胜到 5 级、20 胜到 10 级）；输一局降 1 级 ----
+const savedProgress = parseInt(store.get('ai-progress'), 10);
+let aiProgress = Math.max(0, Math.min(20, savedProgress >= 0 ? savedProgress : (P.startLevel || 0) * 2));
 // 静音设置（左上角喇叭键），记在本地
 let muted = store.get('muted') === '1';
 if (Sfx.setMuted) Sfx.setMuted(muted);
@@ -209,7 +217,7 @@ function toggleMute() {
 const aiLevel = () => Math.min(10, Math.floor(aiProgress / 2));
 function recordResult(winner) {
   if (winner === CAT) aiProgress = Math.min(20, aiProgress + 1);
-  else if (winner === DOG) aiProgress = Math.max(0, aiProgress - 8);
+  else if (winner === DOG) aiProgress = Math.max(0, aiProgress - 2);
   else return; // 平局不变
   store.set('ai-progress', String(aiProgress));
 }
@@ -281,7 +289,6 @@ function makeCanvas(w, h, key) { const k = P.makeCanvas(w, h, key); k.width = w;
 function rng(seed) { return function () { seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
 
 const THEME = { line: 'rgba(58,100,36,0.4)', star: 'rgba(52,90,30,0.72)', edge: '#8dbd5d', edgeTop: '#a9d67a', soil: '#b98d5e', soilDark: '#9c7347', shadow: 'rgba(90,70,40,0.3)' };
-let tex = null;
 const FR = { w: 720, h: 625, x0: 44, y0: 30, x1: 676, y1: 522, soil: 0.45 };
 const HOLE = [79,32,62,58,58,70,56,94,51,100,48,156,38,209,36,244,29,250,31,280,22,325,21,366,15,395,8,401,10,436,6,457,6,473,13,491,
   28,509,62,523,118,522,127,523,138,529,180,526,190,522,220,522,235,525,322,522,352,526,376,526,418,521,440,521,471,526,505,521,538,521,572,528,
@@ -349,9 +356,19 @@ function paintGrass(g, S, r) {
 let G = createGame(), tiers = computeTiers(G.board);
 const mode = 'ai';              // 人机对战，你执黑猫
 let placedAt = {}, popAt = {}, nudgeAt = {}, lastMove = null, ghost = null;
+// 悔棋：一局最多 UNDO_MAX 次；退出再进来接着下时，用掉的次数也接着算
+const UNDO_MAX = 3;
+let undoLeft = P.undoLeft >= 0 ? Math.min(UNDO_MAX, P.undoLeft) : UNDO_MAX;
+let dealt = P.opening || 0; // 开局自动摆好的手数（从抖音兴趣卡过来的棋），不算玩家下的，也不能悔到它前面去
+// 中途重开的确认框；双方一共不到 COUNT_MOVES 手就重开的，不算输赢
+const COUNT_MOVES = 6;
+let asking = false, askAt = 0;
+// 棋盘下面的提示文字，只在局面变化时重新算
+let tip = { text: '', warn: false }, tipAt = -1e9, zoomTipUntil = 0;
 let aiTimer = null, aiThinking = false, winAt = 0, overlayHidden = false, boardAt = now() + 150, thumpAt = -1e9, iconAt = {};
 let particles = [];
-let W, H, DPR, L;
+let W, H, DPR, L = {};
+const SIDE_W = 250; // 横屏时棋盘右边至少要空出这么宽
 const FONT = '"PingFang SC","Microsoft YaHei","Hiragino Sans GB",sans-serif';
 
 function layout() {
@@ -362,11 +379,12 @@ function layout() {
   const pad = 14, top0 = safeTop();
   const ui0 = Math.max(1, Math.min(1.5, Math.min(W, H) / 560)), headerH = Math.round(64 * ui0);
   const fw = FR.w / (FR.x1 - FR.x0), ftop = FR.y0 / (FR.y1 - FR.y0), fbot = (FR.h - FR.y1) / (FR.y1 - FR.y0) * FR.soil;
-  const turnH0 = Math.round(46 * ui0), room = H - top0 - headerH - 12;
-  const turnH = (room - turnH0) / (1 + ftop + fbot) >= (Math.min(W, 1000) - 6) / fw ? turnH0 : 0;
-  const maxS = Math.min((Math.min(W, 1000) - 6) / fw, (room - turnH) / (1 + ftop + fbot));
-  const cell = Math.max(14, Math.floor((maxS - 16) / N)), size = cell * N;
-  const below = Math.round((size + 16) * fbot) + turnH;
+  // 棋盘下面两行：谁在下 + 提示文字，悔棋键。横屏放不下，就挪到棋盘右边
+  const turnH = Math.round(46 * ui0), undoH = Math.round(50 * ui0), room = H - top0 - headerH - 12;
+  const boardIn = rows => Math.min((Math.min(W, 1000) - 6) / fw, (room - rows) / (1 + ftop + fbot));
+  const side = W > H && (W - boardIn(0) * fw) / 2 >= SIDE_W * ui0, rows = side ? 0 : turnH + undoH;
+  const cell = Math.max(14, Math.floor((boardIn(rows) - 16) / N)), size = cell * N;
+  const below = Math.round((size + 16) * fbot) + rows;
   const ui = Math.max(1, Math.min(1.5, size / 420));
   const colW = Math.min(W, size + pad * 2 + 16), x0 = (W - colW) / 2;
   const total = headerH + Math.round((size + 16) * (1 + ftop)) + below;
@@ -374,16 +392,21 @@ function layout() {
   L = { x0, colW, pad, ui, headerY: y, headerH };
   y += headerH;
   L.board = { x: (W - size) / 2, y: y + 8 + Math.round((size + 16) * ftop), size, cell };
-  L.turn = turnH ? { y: L.board.y + size + 8 + Math.round((size + 16) * fbot) + turnH * 0.5, h: turnH } : null;
+  const rowX = side ? (W + L.board.x + size * fw) / 2 : W / 2;
+  const rowY = side ? L.board.y + size / 2 - (turnH + undoH) / 2 : L.board.y + size + 8 + Math.round((size + 16) * fbot);
+  L.turn = { x: rowX, y: rowY + turnH * 0.5, h: turnH, ui: ui0 };
+  const uw = Math.round(132 * ui0), uh = Math.round(36 * ui0);
+  L.undo = { x: rowX - uw / 2, y: rowY + turnH + (undoH - uh) * 0.6, w: uw, h: uh };
   const iy = L.headerY + headerH * 0.44, ir = Math.round(18 * ui);
   tex = null;
   const muteX = P.exit ? x0 + pad + ir * 2 + Math.round(10 * ui) : x0 + pad;
   if (!cam) cam = camTarget();
   L.icons = { back: { x: x0 + pad, y: iy - ir, w: ir * 2, h: ir * 2 }, mute: { x: muteX, y: iy - ir, w: ir * 2, h: ir * 2 }, restart: { x: x0 + colW - pad - ir * 2, y: iy - ir, w: ir * 2, h: ir * 2 } };
+  updateTip();
 }
 // ================= 镜头 =================
 // cam = 当前看到的正方形范围，单位是格：左上角 (l, t)，边长 s 格。棋盘外框大小不变，只改变里面显示多少格。
-const SPAN_START = 9, SPAN_MIN = 5, VIEW_MARGIN = 2, HOLD_MS = 3000;
+const SPAN_START = 9, SPAN_MIN = 5, VIEW_MARGIN = 2;
 let cam = null, camV = { l: 0, t: 0, s: 0 }, holdUntil = 0, camMoving = false;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 // 自动范围：从中央 9×9 开始，每颗子四周至少留 2 格，只会越来越大，最后是整个棋盘
@@ -402,7 +425,7 @@ function clampCam() {
   cam.s = clamp(cam.s, SPAN_MIN, N);
   cam.l = clamp(cam.l, 0, N - cam.s); cam.t = clamp(cam.t, 0, N - cam.s);
 }
-// 手指按着、或放开还不到 3 秒：保持用户的视角；否则用临界阻尼弹簧平滑回到自动范围（起步和停下都柔和）
+// 用户自己缩放过：一直保持他的视角（白狗落在画面外、分出胜负、重开时才放开）；否则用临界阻尼弹簧平滑回到自动范围（起步和停下都柔和）
 function stepCam(t, dt) {
   if (pinched && touching() || t < holdUntil) { camV.l = camV.t = camV.s = 0; camMoving = touchCount() > 1; return; }
   const g = camTarget(), w = 6;
@@ -455,7 +478,9 @@ function doPlace(x, y) {
   if (G.winner || !inView(x, y)) holdUntil = 0; // 分出胜负、或这一手落在视野外：马上恢复视角
   if (G.winner) { winAt = t; overlayHidden = false; if (mode === 'ai') recordResult(G.winner); if (G.winner > 0) confetti(); Sfx.win(G.winner, 0.6); }
   else if (mode === 'ai' && G.turn === DOG) think(520);
-  if (P.onChange) P.onChange(G.moves, G.winner);
+  if (G.winner) asking = false;
+  updateTip();
+  changed();
   return true;
 }
 function think(ms) {
@@ -474,10 +499,72 @@ function loadMoves(list) {
   if (G.winner) winAt = end;
   else if (G.turn === DOG) think(end - now() + 400);
 }
+// 局面变了就告诉外面存起来，退出再进来能接着下
+function changed() { if (P.onChange) P.onChange(G.moves, G.winner, { opening: dealt, undoLeft }); }
+// 悔一步：轮到自己时收回白狗和自己的最后一手；白狗还在想时只收回自己刚下的那一手
+const undoCount = () => G.turn === CAT ? 2 : 1;
+const canUndo = () => !G.winner && undoLeft > 0 && G.moves.length - undoCount() >= dealt;
+function undo() {
+  if (!canUndo()) return false;
+  const n = undoCount();
+  cancelAI();
+  for (let i = 0; i < n; i++) {
+    const [x, y] = G.moves[G.moves.length - 1], k = y * N + x;
+    undoMove(G);
+    delete placedAt[k]; delete popAt[k]; delete nudgeAt[k];
+    landFx(x, y);
+  }
+  undoLeft--;
+  tiers = computeTiers(G.board);
+  lastMove = G.moves.length ? G.moves[G.moves.length - 1].slice(0, 2) : null; ghost = null;
+  Sfx.tierUp(3);
+  updateTip();
+  changed();
+  return true;
+}
+// ---- 提示文字：轮到谁、差一只就赢、该堵哪边 ----
+// 有几个空格，下上去就能连成五只（FIVE）或者两头都空的四只（OPEN_FOUR）
+const FIVE = 1e6, OPEN_FOUR = 6e4;
+function countSpots(side, score) {
+  const b = G.board;
+  let n = 0;
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) if (!b[y][x] && hasNeighbor(b, x, y, 1) && evalPoint(b, x, y, side) >= score) n++;
+  return n;
+}
+function tipNow() {
+  if (G.winner) return { text: RESULT[G.winner], warn: false };
+  if (G.turn === DOG) return { text: '白狗在想…', warn: false };
+  if (countSpots(CAT, FIVE)) return { text: '再来一只就赢！', warn: true };
+  const danger = countSpots(DOG, FIVE);
+  if (danger > 1 && canUndo()) return { text: '堵不住了，悔一步试试', warn: true };
+  if (danger) return { text: '小心，快堵住白狗', warn: true };
+  // 三只两头都空：现在不堵，下一手就成了堵不住的四只。自己能先连成四只时不用提醒
+  if (countSpots(DOG, OPEN_FOUR) && !countSpots(CAT, OPEN_FOUR)) return { text: '白狗有三只，先堵一头', warn: true };
+  if (now() < zoomTipUntil) return { text: '双指可以放大棋盘', warn: false };
+  return { text: G.moves.length <= dealt ? '连成五只黑猫就赢' : '轮到你了', warn: false };
+}
+function updateTip() {
+  let next = tipNow();
+  // 格子第一次缩到不好点的大小时，提醒一次可以放大
+  if (next.text === '轮到你了' && L.board && L.board.size / camTarget().s < 24 && store.get('zoom-tip') !== '1') {
+    store.set('zoom-tip', '1'); zoomTipUntil = now() + 6000; next = tipNow();
+  }
+  if (next.text !== tip.text) { tip = next; tipAt = now(); }
+}
 function cancelAI() { if (aiTimer) clearTimeout(aiTimer); aiTimer = null; aiThinking = false; }
+// 点右上角重开：已经下过棋就先问一句，免得误点丢掉整局
+function askRestart() {
+  if (G.winner || G.moves.length <= dealt) { restart(); return; }
+  asking = true; askAt = now(); ghost = null;
+}
+const countsAsLoss = () => G.moves.length - dealt >= COUNT_MOVES;
+function giveUp() {
+  if (countsAsLoss() && mode === 'ai') recordResult(DOG); // 中途重开算输，防止快输时重开躲降级
+  restart();
+}
 // 返回 / 退出：小游戏里退出，网页里回到上一页
 function goBack() { if (P.exit) P.exit(); }
-function restart() { boardAt = now(); cancelAI(); G = createGame(); tiers = computeTiers(G.board); placedAt = {}; popAt = {}; nudgeAt = {}; lastMove = null; ghost = null; particles = []; holdUntil = 0; if (P.onChange) P.onChange(G.moves, 0); }
+function restart() { boardAt = now(); cancelAI(); G = createGame(); tiers = computeTiers(G.board); placedAt = {}; popAt = {}; nudgeAt = {}; lastMove = null; ghost = null; particles = []; holdUntil = 0; undoLeft = UNDO_MAX; dealt = 0; asking = false; zoomTipUntil = 0; updateTip(); changed(); }
 
 // ================= 粒子 =================
 // 小爱心跟着棋盘走：位置用格坐标（grid: true），速度仍是像素
@@ -721,8 +808,10 @@ function drawGrassLight(t, bx, by, S) {
   }
 }
 function drawTurn(t) {
-  if (!L.turn) return;
-  const y = L.turn.y + boardMotion(t).dy, h = L.turn.h, mid = W / 2;
+  if (zoomTipUntil && t >= zoomTipUntil) { zoomTipUntil = 0; updateTip(); }
+  const y = L.turn.y + boardMotion(t).dy, h = L.turn.h, mid = L.turn.x, u = L.turn.ui;
+  // 两个头像的位置按最长的提示留够宽度，换文字时头像不会跟着跳
+  const fs = Math.round(15 * u), gap = fs * 5.1 + h * 0.55;
   [[CAT, 'head_cat.png', -1], [DOG, 'head_dog.png', 1]].forEach(([side, name, dir]) => {
     const im = img(name);
     const on = G.winner ? G.winner === side : G.turn === side, win = G.winner === side;
@@ -730,7 +819,7 @@ function drawTurn(t) {
     const hop = on ? Math.abs(Math.sin(ph)) * h * (win ? 0.22 : 0.1) : 0;
     const think = side === DOG && aiThinking ? Math.sin(t / 150) * 0.18 : 0;
     const sz = h * (on ? 0.95 : 0.7) * (1 + 0.03 * Math.sin(t / 600 + dir));
-    const hx = mid + dir * h * 1.15;
+    const hx = mid + dir * gap;
     c.save(); c.globalAlpha = on ? 1 : 0.5;
     c.fillStyle = 'rgba(110,70,30,0.15)'; oval(hx, y + h * 0.45, sz * 0.32 * (1 - hop / h), h * 0.07); c.fill();
     c.translate(hx, y + h * 0.42 - hop); c.rotate(think + Math.sin(t / 900 + dir) * 0.06);
@@ -738,10 +827,64 @@ function drawTurn(t) {
     else PetArt.draw(c, 0, -sz * 0.45, sz * 0.4, side, PetArt.breedForTier(side, LINEUP, side === CAT ? 2 : 3), 3, { t, headOnly: true });
     c.restore();
   });
-  if (!G.winner) {
-    c.fillStyle = 'rgba(107,74,58,0.55)';
-    for (let k = 0; k < 3; k++) { c.beginPath(); c.arc(mid - 8 + k * 8, y + Math.sin(t / 200 - k * 0.8) * 2.5, 2.4, 0, Math.PI * 2); c.fill(); }
-  }
+  const pop = 1 + jelly(t - tipAt, 0.12);
+  c.save(); c.translate(mid, y + h * 0.08); c.scale(pop, 2 - pop);
+  c.font = 'bold ' + fs + 'px ' + FONT; c.textAlign = 'center'; c.textBaseline = 'middle';
+  c.lineJoin = 'round'; c.strokeStyle = 'rgba(255,253,248,0.9)'; c.lineWidth = fs * 0.28; c.strokeText(tip.text, 0, 0);
+  c.fillStyle = tip.warn ? '#c93f5f' : '#6b4a3a'; c.fillText(tip.text, 0, 0);
+  c.restore();
+  drawUndo(t);
+}
+// 悔棋键：后面三个爪印是这一局还剩几次
+function drawUndo(t) {
+  const b = L.undo, u = L.turn.ui, fs = Math.round(15 * u), q = jelly(t - (iconAt.undo || -1e9), 0.2);
+  c.save(); c.translate(b.x + b.w / 2, b.y + b.h / 2 + boardMotion(t).dy); c.scale(1 + q, 1 - q);
+  const usable = canUndo();
+  c.globalAlpha = usable ? 1 : 0.45;
+  c.fillStyle = 'rgba(214,160,120,0.35)'; rr(-b.w / 2, -b.h / 2 + 3 * u, b.w, b.h, b.h / 2); c.fill();
+  c.fillStyle = '#fffdf8'; rr(-b.w / 2, -b.h / 2, b.w, b.h, b.h / 2); c.fill();
+  c.strokeStyle = '#efd2b4'; c.lineWidth = 1.5 * u; c.stroke();
+  c.font = 'bold ' + fs + 'px ' + FONT; c.textAlign = 'center'; c.textBaseline = 'middle';
+  c.fillStyle = '#6b4a3a'; c.fillText('悔一步', -b.w * 0.17, u * 0.5);
+  for (let k = 0; k < UNDO_MAX; k++) { c.fillStyle = usable && k < undoLeft ? '#ff93a8' : 'rgba(107,74,58,0.18)'; paw(b.w * 0.14 + k * 15 * u, u, 6 * u); }
+  c.restore();
+}
+// 重开前的确认框
+function drawAsk(t) {
+  L.ask = null;
+  if (!asking) return;
+  const u = L.ui, a = Math.min(1, (t - askAt) / 160), w = Math.min(290, W / u - 32), h = 168, ccy = L.board.y + L.board.size / 2;
+  c.fillStyle = 'rgba(60,35,20,' + 0.35 * a + ')'; c.fillRect(0, 0, W, H);
+  const pop = 1 - (1 - a) * 0.15 + jelly(t - askAt - 60, 0.05), x = -w / 2, y = -h / 2;
+  c.save(); c.globalAlpha = a; c.translate(W / 2, ccy); c.scale(u * pop, u * pop);
+  c.fillStyle = 'rgba(120,70,40,0.22)'; rr(x, y + 6, w, h, 24); c.fill();
+  c.fillStyle = '#fffaf2'; rr(x, y, w, h, 24); c.fill(); c.strokeStyle = '#f0cfa8'; c.lineWidth = 2; c.stroke();
+  c.fillStyle = 'rgba(240,190,150,0.35)'; paw(x + 24, y + 26, 8); paw(-x - 24, y + 26, 8);
+  c.textAlign = 'center'; c.textBaseline = 'middle';
+  c.fillStyle = '#6b4a3a'; c.font = 'bold 19px ' + FONT; c.fillText('这局不下了？', 0, y + 40);
+  c.fillStyle = '#8a6a58'; c.font = '14px ' + FONT; c.fillText(countsAsLoss() ? '现在重开，这局算白狗赢' : '才刚开始，重开不算输赢', 0, y + 70);
+  const bw = (w - 48) / 2, bh = 46, by = y + h - bh - 20;
+  const leave = { x: x + 18, y: by }, stay = { x: -x - 18 - bw, y: by };
+  c.fillStyle = '#fffdf8'; rr(leave.x, by, bw, bh, bh / 2); c.fill(); c.strokeStyle = '#efd2b4'; c.lineWidth = 2; c.stroke();
+  c.fillStyle = '#e8798f'; rr(stay.x, by + 3, bw, bh, bh / 2); c.fill();
+  c.fillStyle = '#ff93a8'; rr(stay.x, by, bw, bh, bh / 2); c.fill();
+  c.font = 'bold 16px ' + FONT;
+  c.fillStyle = '#6b4a3a'; c.fillText('重新开局', leave.x + bw / 2, by + bh / 2);
+  c.strokeStyle = 'rgba(214,90,120,0.6)'; c.lineWidth = 3; c.lineJoin = 'round'; c.strokeText('接着下', stay.x + bw / 2, by + bh / 2);
+  c.fillStyle = '#fff'; c.fillText('接着下', stay.x + bw / 2, by + bh / 2);
+  c.restore();
+  const box = r => ({ x: W / 2 + r.x * u, y: ccy + r.y * u, w: bw * u, h: bh * u });
+  L.ask = { x: W / 2 + x * u, y: ccy + y * u, w: w * u, h: h * u, leave: box(leave), stay: box(stay) };
+}
+// 结算图顶上的横幅：写清楚谁赢了，不挡中间的画
+function drawResultName(x, y, w) {
+  const text = RESULT[G.winner], bw = w * 0.52, bh = 38;
+  c.save(); c.translate(x + w / 2, y + 4);
+  c.fillStyle = 'rgba(120,70,40,0.25)'; rr(-bw / 2, -bh / 2 + 4, bw, bh, bh / 2); c.fill();
+  c.fillStyle = G.winner === CAT ? '#ffd76e' : G.winner === DOG ? '#bfe0f7' : '#ffd0da'; rr(-bw / 2, -bh / 2, bw, bh, bh / 2); c.fill();
+  c.strokeStyle = '#fffaf2'; c.lineWidth = 3; c.stroke();
+  c.font = 'bold 19px ' + FONT; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillStyle = '#6b4a3a'; c.fillText(text, 0, 1);
+  c.restore();
 }
 function drawWinArt(t, tt, x, y, w, h) {
   const cxm = x + w / 2, base = y + h * 0.7;
@@ -801,6 +944,7 @@ function drawOverlay(t) {
       else if (G.winner === DOG) PetArt.drawDogSleep(c, W / 2 - 18, y + h * 0.42, 36, PetArt.breedForTier(DOG, LINEUP, 5), tt);
       else { drawPet(W / 2 - 50, y + h * 0.45, 28, CAT, 3, { t }); drawPet(W / 2 + 40, y + h * 0.45, 28, DOG, 3, { t }); }
     }
+    drawResultName(x, y, w);
     const BX = 148 / 480, BY = 394 / 526, BW = 184 / 480, BH = 66 / 526;
     const bw = w * BW, bh = h * BH, bx = x + w * BX, by = y + h * BY, ps = 1 + 0.04 * Math.sin(t / 240) + jelly(t - (iconAt.card || -1e9), 0.2);
     c.save(); c.translate(bx + bw / 2, by + bh / 2); c.scale(ps, 2 - ps);
@@ -832,6 +976,7 @@ function drawOverlay(t) {
   if (G.winner === CAT) PetArt.drawCatLick(c, W / 2 - 12, y + 84, 40, PetArt.breedForTier(CAT, LINEUP, 5), tt);
   else if (G.winner === DOG) PetArt.drawDogSleep(c, W / 2 - 18, y + 88, 36, PetArt.breedForTier(DOG, LINEUP, 5), tt);
   else { drawPet(W / 2 - 50, y + 92, 28, CAT, 3, { t }); drawPet(W / 2 + 40, y + 92, 28, DOG, 3, { t }); }
+  drawResultName(x, y, w);
   const bw = 160, bx = W / 2 - bw / 2, by = y + 160;
   c.fillStyle = '#e8798f'; rr(bx, by + 4, bw, 50, 25); c.fill();
   const bg = c.createLinearGradient(0, by, 0, by + 50); bg.addColorStop(0, '#ffb5c4'); bg.addColorStop(1, '#ff93a8');
@@ -849,7 +994,7 @@ function frame() {
   const t = now(), dt = Math.min(0.05, (t - lastT) / 1000); lastT = t;
   stepParticles(dt); stepCam(t, dt);
   c.setTransform(DPR, 0, 0, DPR, 0, 0);
-  drawBackground(t); drawHeader(t); drawBoard(t); drawTurn(t); drawParticles(); drawOverlay(t);
+  drawBackground(t); drawHeader(t); drawBoard(t); drawTurn(t); drawParticles(); drawOverlay(t); drawAsk(t);
 }
 let loop = 0; // 每次开跑换一个号，旧的循环发现号变了就停
 function run() {
@@ -875,7 +1020,7 @@ function cellAt(px, py) {
   const i = Math.floor(cam.l + (px - x) / cellPx()), j = Math.floor(cam.t + (py - y) / cellPx());
   return inB(i, j) ? [i, j] : null;
 }
-// 单指点击 = 落子 / 按钮；双指 = 缩放和移动视角，放开 3 秒后自动恢复
+// 单指点击 = 落子 / 按钮；双指 = 缩放和移动视角，放开后保持
 let pressPt = null, fingers = {};
 let pinched = false; // 这一轮触摸里出现过双指：松手后不落子
 const touchCount = () => Object.keys(fingers).length;
@@ -885,20 +1030,20 @@ function onPress(px, py, id) {
   if (!touching()) pinched = now() < holdUntil; // 保持期间再按住，视角也别动
   fingers[id || 0] = { x: px, y: py };
   if (touchCount() === 1) pressPt = { x: px, y: py, cell: cellAt(px, py) }; // 按下时就定好格子，镜头在动也不会落偏
-  else { pressPt = null; ghost = null; if (!L.card) pinched = true; }
+  else { pressPt = null; ghost = null; if (!L.card && !L.ask) pinched = true; }
 }
 function onMove(px, py, id) {
   const f = fingers[id || 0]; if (!f) return;
   const ids = Object.keys(fingers);
-  if (ids.length < 2 || L.card) { f.x = px; f.y = py; return; }
+  if (ids.length < 2 || L.card || L.ask) { f.x = px; f.y = py; return; }
   const a = fingers[ids[0]], b = fingers[ids[1]];
   const ox = (a.x + b.x) / 2, oy = (a.y + b.y) / 2, od = Math.hypot(a.x - b.x, a.y - b.y);
   f.x = px; f.y = py;
   if (f !== a && f !== b) return; // 第三根手指不参与
   zoomCam(ox, oy, (a.x + b.x) / 2, (a.y + b.y) / 2, Math.max(10, Math.hypot(a.x - b.x, a.y - b.y)) / Math.max(10, od));
 }
-// 手指全部离开：双指操作过、或视角还在保持中，就从现在起再等 3 秒
-function endTouch() { if (pinched) { holdUntil = now() + HOLD_MS; pinched = false; } }
+// 手指全部离开：双指操作过，就保持现在的视角
+function endTouch() { if (pinched) { holdUntil = Infinity; pinched = false; } }
 function onCancel(id) {
   if (!fingers[id || 0]) return;
   delete fingers[id || 0]; pressPt = null;
@@ -914,19 +1059,21 @@ function onRelease(px, py, isTouch, id) {
 }
 // 鼠标滚轮 / 触控板：以指针为中心缩放
 function onWheel(px, py, dy) {
-  if (L.card || !cellAt(px, py)) return;
-  zoomCam(px, py, px, py, Math.exp(-clamp(dy, -120, 120) * 0.002)); ghost = null; holdUntil = now() + HOLD_MS;
+  if (L.card || L.ask || !cellAt(px, py)) return;
+  zoomCam(px, py, px, py, Math.exp(-clamp(dy, -120, 120) * 0.002)); ghost = null; holdUntil = Infinity;
 }
 function onDown(px, py, p) {
+  if (L.ask) {
+    if (hit(L.ask.stay, px, py) || !hit(L.ask, px, py)) asking = false;
+    else if (hit(L.ask.leave, px, py)) giveUp();
+    return;
+  }
   if (L.card) { if (hit(L.card.btn, px, py)) { iconAt.card = now(); restart(); } else if (!hit(L.card, px, py)) overlayHidden = true; return; }
   if (P.exit && hit(L.icons.back, px, py)) { iconAt.back = now(); goBack(); return; }
   if (hit(L.icons.mute, px, py)) { iconAt.mute = now(); toggleMute(); return; }
-  if (hit(L.icons.restart, px, py)) {
-    iconAt.restart = now(); // 点一下就重开
-    if (G.moves.length && !G.winner && mode === 'ai') recordResult(DOG); // 中途重开算输，防止快输时重开躲降级
-    restart();
-    return;
-  }
+  if (hit(L.icons.restart, px, py)) { iconAt.restart = now(); askRestart(); return; }
+  if (hit(L.undo, px, py)) { if (undo()) iconAt.undo = now(); return; }
+  if (G.winner) { if (p && overlayHidden) { overlayHidden = false; winAt = Math.min(winAt, now() - 700); } return; } // 结算图关掉后，点棋盘再打开；还没弹出来时不抢
   // 点一下就落子（鼠标悬停时仍有半透明预览）
   ghost = null;
   if (!p || !canHumanMove() || G.board[p[1]][p[0]]) return;

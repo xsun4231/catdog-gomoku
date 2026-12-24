@@ -4,6 +4,7 @@
  *   - 本地缓存：容器 Storage JS API（9.46+），不可用时只存在内存里（不回退浏览器存储）
  *   - 顶部避让：getWindowInfo（9.49+）的安全区和宿主按钮；拿不到时用 CSS 安全区变量
  *   - 触感：vibrateShort（9.50+），只在自己落子和分出胜负时触发
+ *   - 存没下完的棋；切到后台时暂停
  *   - 触摸 / 鼠标事件转给游戏核心
  * 直接交付 ES2017，经典脚本，无内联脚本。
  */
@@ -11,7 +12,7 @@
   'use strict';
 
   var STORAGE_MIN = 9460, WINDOW_INFO_MIN = 9490, VIBRATE_MIN = 9500;
-  var STORE_KEYS = ['ai-progress', 'muted'];
+  var STORE_KEYS = ['ai-progress', 'muted', 'zoom-tip', 'moves', 'undo-left'];
   var miniTool = window.xhs && window.xhs.miniTool;
   var canvas = document.getElementById('game');
   var intro = document.getElementById('intro');
@@ -62,6 +63,25 @@
     },
   };
 
+  // ---- 没下完的棋和还剩几次悔棋：退出再进来接着下 ----
+  function savedMoves() {
+    try {
+      var list = JSON.parse(store.get('moves'));
+      var ok = Array.isArray(list) && list.every(function (m) {
+        return Array.isArray(m) && m.length === 2 && m.every(function (v) { return Number.isInteger(v) && v >= 0 && v < 15; });
+      });
+      return ok && list.length ? list : null;
+    } catch (e) { return null; }
+  }
+  function savedUndoLeft() {
+    var n = parseInt(store.get('undo-left'), 10);
+    return n >= 0 ? n : undefined;
+  }
+  function saveMoves(moves, winner, state) {
+    if (store.get('undo-left') !== String(state.undoLeft)) store.set('undo-left', state.undoLeft);
+    store.set('moves', JSON.stringify(winner ? [] : moves.map(function (m) { return [m[0], m[1]]; })));
+  }
+
   // ---- 顶部安全区 ----
   function cssSafeTop() {
     var probe = document.createElement('div');
@@ -94,6 +114,7 @@
   var game = null;
   function startGame() {
     var ctx = canvas.getContext('2d');
+    var moves = savedMoves();
     game = window.createCatDogGomoku({
       canvas: canvas,
       ctx: ctx,
@@ -107,6 +128,9 @@
       // 小工具没有“退出”接口，关闭由容器自己的按钮负责，所以不画返回键
       onResize: function (W, H) { canvas.style.width = W + 'px'; canvas.style.height = H + 'px'; },
       haptic: haptic,
+      moves: moves,
+      undoLeft: moves ? savedUndoLeft() : undefined,
+      onChange: saveMoves,
       PetArt: window.PetArt,
       Sfx: window.Sfx,
     });
@@ -116,6 +140,13 @@
     ['pointercancel', 'pointerleave'].forEach(function (n) { canvas.addEventListener(n, function (e) { game.onCancel(e.pointerId); }); });
     canvas.addEventListener('wheel', function (e) { e.preventDefault(); game.onWheel(e.clientX, e.clientY, e.deltaY); }, { passive: false });
     window.addEventListener('resize', function () { game.layout(); });
+    // 切到后台就停下，白狗也不落子；回来接着下
+    var asleep = false;
+    document.addEventListener('visibilitychange', function () {
+      if (document.hidden === asleep) return;
+      asleep = document.hidden;
+      if (asleep) game.suspend(); else game.resume();
+    });
     // 第一帧画出来再撤掉静态首屏，避免闪白
     window.requestAnimationFrame(function () { window.requestAnimationFrame(function () { intro.className = 'hidden'; }); });
   }

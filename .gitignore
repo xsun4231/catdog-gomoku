@@ -35,6 +35,13 @@ __pycache__/
 # 开发者工具的本机私有配置
 project.private.config.json
 
+# 抖音兴趣卡：平台 CLI 在本机生成的文件
+douyin-card/.dycard/
+douyin-card/.agents/
+douyin-card/.claude/
+douyin-card/.cursor/
+douyin-card/.tmp/
+
 # Gemini 原图（太大，不入库；处理后的素材在 art/）
 imgs/
 release/preview-gemini-*

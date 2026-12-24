@@ -1,17 +1,19 @@
 # 猫狗五子棋
 
-「猫狗五子棋」的源码（当前版本 v1.0.4）：小红书小工具，以及微信小游戏、抖音小游戏两个移植版。黑猫对白狗的五子棋，棋子会随连子数“进化”。
+「猫狗五子棋」的源码（当前版本 v1.0.6）：小红书小工具、抖音兴趣卡，以及微信小游戏、抖音小游戏两个移植版。黑猫对白狗的五子棋，棋子会随连子数“进化”。
 
 ## 目录
 
 - `game-core.js` / `pets.js` / `sfx.js`：共用的游戏逻辑、宠物绘制和音效
-- `art/`：游戏用的美术素材（Gemini 出图后抠图压缩），由 `python tools/prep_art.py` 从 `imgs/` 里的原图生成；`imgs/` 不入库。图片没加载出来时，游戏退回代码画的版本
+- `art/`：游戏用的美术素材（Gemini 出图后抠图压缩），由 `python tools/prep_art.py` 从 `imgs/` 里的原图生成，棋子的头由 `tools/cut_heads.py` 从整只猫狗里裁出来；`imgs/` 不入库。图片没加载出来时，游戏退回代码画的版本
 - `Gemini美术提示词.txt`：出这些图用的提示词
 - `catdog-gomoku.html` / `breeds.html`：浏览器里直接打开的网页版和品种一览
 - `xhs-minitool/`：小红书小工具的页面（`index.html`、`app.js`，其余三个 js 和 `art/` 由打包脚本从根目录复制）
 - `minigame/main.js`：微信 / 抖音小游戏共用的平台适配（画布、触摸、存储、音频、振动、胶囊按钮避让）
 - `wechat-minigame/`：微信小游戏工程，用微信开发者工具直接导入这个目录
 - `douyin-minigame/`：抖音小游戏工程，用抖音开发者工具直接导入这个目录
+- `douyin-card/`：抖音兴趣卡工程，`opencard/` 是信息流里的卡片（9×9 快棋），`src/` 是落地页（15×15，接着卡片上那一局）
+- `tools/douyin/`：兴趣卡的素材、同步、传图和网页试玩脚本
 - `tests/`：小游戏适配层的冒烟测试和浏览器预览页
 - `promo/`：宣传图渲染页
 - `release/`：图标、封面和上架资料（zip 包不入库）
@@ -22,10 +24,18 @@
 ## 打包
 
 ```
-python build_xhs.py 1.0.4
+python build_xhs.py 1.0.6
 ```
 
-会生成 `release/catdog-gomoku-1.0.4.zip`。改了游戏或美术后，用 `python build_preview.py <输出目录>` 生成网页试玩版。
+会生成 `release/catdog-gomoku-1.0.6.zip`。改了游戏或美术后，用 `python build_preview.py <输出目录>` 生成网页试玩版。
+
+## 玩法细节
+
+- 棋盘下面写着轮到谁、差一只就赢、该堵哪边；每局可以悔 3 步，悔棋会把白狗的上一手一起收回。
+- 下过棋再点右上角重开会先确认；双方一共不到 6 手就重开的不算输。
+- 难度 0～10 级，不在界面上显示：赢 2 局升 1 级，输 1 局降 1 级。
+- 双指缩放后保持视角，白狗落在画面外或一局结束时恢复。
+- 没下完的棋会存下来，再进来接着下；切到后台时暂停。
 
 ## 微信 / 抖音小游戏
 
@@ -47,3 +57,34 @@ python -m http.server 8765   # 然后打开 http://localhost:8765/tests/minigame
 ```
 
 这两项只验证适配层的调用路径和画面，声音、振动、胶囊按钮位置要在开发者工具和真机上确认。
+
+## 抖音兴趣卡
+
+落地页用的是根目录的同一份 `game-core.js`，卡片是单独写的小棋盘，规则在 `douyin-card/opencard/src/lib/gomoku.ts`。设计说明见 `douyin-card/DESIGN.md`。改了共用代码或 `art/` 后按顺序跑：
+
+```
+python tools/douyin/prep_card_art.py       # 压出卡片用的小图（tools/douyin/card-art/）
+python tools/douyin/sync_game.py           # 同步游戏代码
+node tools/douyin/render_sfx.cjs           # 只有改了 sfx.js 才需要：重新录音效
+node tools/douyin/transfer-assets.cjs      # 把新图和改过的图传到平台，写好地址表和背景图地址
+```
+
+检查和网页试玩（先在 `douyin-card/` 和 `douyin-card/opencard/` 各跑一次 `pnpm install`）：
+
+```
+cd douyin-card && pnpm lint
+node tools/douyin/build-preview.mjs        # 在仓库根目录跑，生成 douyin-card/dist-web/，用的是仓库里的原图
+```
+
+推到抖音沙箱要在登录了 `interest-card-cli` 的电脑上，在 `douyin-card/` 里 `interest-card-cli push`、`verify`，再用 `browser` 截图。
+
+平台项目 `card_7722700048580168463_ext`（2026-12-24 建，个人页作品），已推到沙箱，verify 通过，卡片和落地页都在沙箱里试玩过。没送审，没发布；项目图标、简介、搜索词和作品封面还没配，发布前要补。
+
+- 换一台电脑接着改：先 `interest-card-cli pull <项目 ID>` 到别的空目录，再把里面的 `.dycard`、`.agents` 复制进 `douyin-card/`。
+- 看落地页接棋要带棋谱参数打开，例如 `interest-card-cli browser open --page "pages/index/index?m=4041504252605149"`；预览壳里点卡片按钮不会切页。
+- Windows 上 `pnpm lint` 会报 `spawn EINVAL`，改成在 `douyin-card/`、`opencard/`、`server/` 里分别跑 `npx tsc --noEmit` 和 `npx eslint`。
+- 本地 `pnpm install` 会改写锁文件，装完用 `git restore` 还原，不要推上去。
+
+- 抖音右侧的头像、点赞、分享会盖住卡片右边约 32px，棋盘和按钮已经让开，新加的按钮也不要放在那里。
+- 落地页样式里的 `margin`、`padding`、`border`、`line-height` 要带 `!important` 或者写成行内样式，不然会被抖音端构建清成 0。
+- 本地构建落地页时如果报找不到 `@babel/plugin-proposal-decorators`，用 `pnpm install --config.public-hoist-pattern='@babel/*'` 重装一次。
