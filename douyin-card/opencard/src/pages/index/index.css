@@ -24,7 +24,7 @@
   min-height: 0;
 }
 
-/* 小档：棋盘占满高度，右边一窄列；中、大档：上面比分，中间棋盘，下面按钮 */
+/* 小档：左边一窄列按钮，右边棋盘，最右边留给抖音的头像和点赞；中、大档：上面比分，中间棋盘，下面按钮 */
 .gk-body.is-side {
   flex-direction: row;
   align-items: stretch;
@@ -63,11 +63,11 @@
 .gk-col {
   display: flex;
   flex-direction: column;
-  flex-grow: 1;
-  flex-shrink: 1;
-  flex-basis: 0;
-  min-width: 0;
-  margin-left: 7px;
+  width: 44px;
+  flex-grow: 0;
+  flex-shrink: 0;
+  flex-basis: auto;
+  margin-right: 7px;
 }
 
 /* ---- 双方比分 ---- */
@@ -185,10 +185,6 @@
   box-sizing: border-box;
   overflow: hidden;
   flex-shrink: 0;
-}
-
-.is-side .gk-board {
-  height: 100%;
 }
 
 .gk-grass {
@@ -355,14 +351,7 @@
 }
 
 .gk-result-img {
-  width: 150px;
-  height: 104px;
   flex-shrink: 0;
-}
-
-.is-tall .gk-result-img {
-  width: 180px;
-  height: 136px;
 }
 
 .gk-result-title {

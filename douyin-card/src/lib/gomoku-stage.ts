@@ -40,7 +40,7 @@ const store = {
  * 把共用的游戏核心（仓库根目录 game-core.js）放进落地页的画布里：
  * 接上图片、存储、声音、振动和帧循环，并在页面隐藏时整局暂停、回来接着下。
  */
-export function createStage(first: Surface, options: { moves: Move[]; safeTop: () => number; art: Art }) {
+export function createStage(first: Surface, options: { moves: Move[]; opening: number; safeTop: () => number; art: Art }) {
   let surface = first
   let art = options.art
   let hiddenSince = 0
@@ -61,6 +61,7 @@ export function createStage(first: Surface, options: { moves: Move[]; safeTop: (
     store,
     safeTop: options.safeTop,
     moves: options.moves,
+    opening: options.opening,
     onChange: saveMoves,
     // 隐藏的时间不算进动画和倒计时
     now: () => (hiddenSince || Date.now()) - startedAt - hiddenTotal,

@@ -101,18 +101,31 @@ const RESULT_TEXT: Record<Winner, { title: string; tip: string }> = {
   draw: { title: '谁也没赢', tip: '去大棋盘分出胜负吧' },
 }
 
-type Layout = { tall: boolean; board: string }
+/** board 是棋盘边长（px），0 表示还没量到，先撑满 */
+type Layout = { tall: boolean; board: number }
 
 /** 竖排时棋盘以外的部分：内边距和边框、比分栏、按钮行，数值和 index.css 一致 */
 const CHROME_X = 22
 const CHROME_Y = 26 + 52 + 50
 /** 抖音右侧的头像、点赞、分享会盖住卡片右边约 32px，棋盘和按钮让开它 */
 const HOST_BAR = 24
+/** 小档左边窄列的宽度加间距，和 index.css 一致 */
+const SIDE_COL = 44 + 7
+/** 结算面板里除了图以外的高度，和离棋盘上下边的空隙 */
+const PANEL_REST = 138 + 16
+const PANEL_TIP = 20
 
-/** 扁的卡片（小档）棋盘在左、按钮在右；其余的上下排，棋盘取宽和高里放得下的较小值 */
+/** 扁的卡片（小档）按钮在左、棋盘在右；其余的上下排，棋盘取宽和高里放得下的较小值 */
 function layoutOf(width: number, height: number): Layout {
-  if (height / width <= 1.05) return { tall: false, board: '100%' }
-  return { tall: true, board: `${Math.floor(Math.min(width - CHROME_X - HOST_BAR, height - CHROME_Y))}px` }
+  if (height / width <= 1.05) return { tall: false, board: Math.floor(Math.min(width - CHROME_X - HOST_BAR - SIDE_COL, height - 26)) }
+  return { tall: true, board: Math.floor(Math.min(width - CHROME_X - HOST_BAR, height - CHROME_Y)) }
+}
+
+/** 结算图按棋盘大小缩放，棋盘太小时省掉小字，保证面板不会被切掉 */
+function panelOf(board: number): { image: { width: string; height: string }; tip: boolean } {
+  const tip = board === 0 || board >= 230
+  const height = board === 0 ? 100 : Math.max(48, Math.min(136, board - PANEL_REST + (tip ? 0 : PANEL_TIP)))
+  return { image: { width: `${Math.round((height * 180) / 136)}px`, height: `${height}px` }, tip }
 }
 
 export default function IndexPage() {
@@ -125,7 +138,7 @@ export default function IndexPage() {
   const [game, setGame] = useState<Game>(() => newGame(1))
   const [score, setScore] = useState({ cat: 0, dog: 0 })
   const [showResult, setShowResult] = useState(false)
-  const [{ tall, board }, setLayout] = useState<Layout>({ tall: true, board: '100%' })
+  const [{ tall, board }, setLayout] = useState<Layout>({ tall: true, board: 0 })
   const [preload, setPreload] = useState(false)
   const gameRef = useRef(game)
   const levelRef = useRef(START_LEVEL)
@@ -238,6 +251,7 @@ export default function IndexPage() {
   const result = game.winner ?? 'cat'
   const catClass = game.winner === 'cat' || (!game.winner && !dogTurn) ? 'gk-head is-on' : 'gk-head'
   const dogClass = game.winner === 'dog' || (!game.winner && dogTurn) ? 'gk-head is-on' : 'gk-head'
+  const panel = panelOf(board)
   const landingText = game.winner ? '去大棋盘玩' : '去大棋盘接着下'
 
   const players = (
@@ -269,7 +283,7 @@ export default function IndexPage() {
 
   const stage = (
     <View className="gk-stage">
-      <View className="gk-board" style={tall ? { width: board } : undefined}>
+      <View className="gk-board" style={{ width: board ? `${board}px` : '100%' }}>
         <Image className="gk-grass" src={GRASS} mode="scaleToFill" />
         {LINES.map((i) => (
           <View key={`h${i}`} className="gk-line gk-line-h" style={{ top: `${(i + 0.5) * unit}%` }} />
@@ -328,9 +342,9 @@ export default function IndexPage() {
         {showResult ? (
           <View className="gk-result">
             <View className="gk-panel">
-              <Image className="gk-result-img" src={RESULT_ART[result]} mode="aspectFit" />
+              <Image className="gk-result-img" src={RESULT_ART[result]} mode="aspectFit" style={panel.image} />
               <Text className="gk-result-title">{RESULT_TEXT[result].title}</Text>
-              <Text className="gk-result-tip">{RESULT_TEXT[result].tip}</Text>
+              {panel.tip ? <Text className="gk-result-tip">{RESULT_TEXT[result].tip}</Text> : null}
               <View className="gk-btn gk-btn-main gk-again" onClick={restart}>
                 <Text className="gk-btn-text">再来一局</Text>
               </View>
@@ -347,7 +361,14 @@ export default function IndexPage() {
         className={tall ? 'widget-body gk-body is-tall' : 'widget-body gk-body is-side'}
         __lynx_timing_flag="__lynx_timing_actual_fmp"
       >
-        {tall ? players : null}
+        {tall ? (
+          players
+        ) : (
+          <View className="gk-col">
+            {players}
+            {actions}
+          </View>
+        )}
         {stage}
         {preload ? (
           <View className="gk-preload">
@@ -356,14 +377,7 @@ export default function IndexPage() {
             ))}
           </View>
         ) : null}
-        {tall ? (
-          actions
-        ) : (
-          <View className="gk-col">
-            {players}
-            {actions}
-          </View>
-        )}
+        {tall ? actions : null}
       </View>
     </View>
   )

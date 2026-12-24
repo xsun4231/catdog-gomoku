@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useCustomNavLayout } from '@/hooks/use-custom-nav-layout'
 import { loadArt } from '@/lib/art-loader'
 import { createStage, type Surface } from '@/lib/gomoku-stage'
-import { openingMoves, type Move } from '@/lib/handoff'
+import { openingMoves } from '@/lib/handoff'
 import './index.css'
 
 const CANVAS_ID = 'gomoku-canvas'
@@ -21,7 +21,7 @@ type CanvasTouchEvent = { changedTouches?: CanvasTouch[] }
 export default function Index() {
   const { paddingTop } = useCustomNavLayout()
   const safeTopRef = useRef(paddingTop)
-  const movesRef = useRef<Move[]>([])
+  const startRef = useRef<ReturnType<typeof openingMoves>>({ moves: [], opening: 0 })
   const stageRef = useRef<ReturnType<typeof createStage> | null>(null)
   const readyRef = useRef(false)
   const visibleRef = useRef(true)
@@ -30,7 +30,7 @@ export default function Index() {
   const [status, setStatus] = useState<'loading' | 'playing' | 'failed'>('loading')
 
   useLoad((options: Record<string, string | undefined>) => {
-    movesRef.current = openingMoves(options?.m)
+    startRef.current = openingMoves(options?.m)
   })
 
   /** 每次页面显示都重新取一次画布：隐藏期间宿主可能换掉节点 */
@@ -59,7 +59,7 @@ export default function Index() {
       const art = loadArt(info.node)
       art.ready.then(() => {
         if (id !== queryRef.current || !visibleRef.current) return
-        stageRef.current = createStage(surface, { moves: movesRef.current, safeTop: () => safeTopRef.current, art })
+        stageRef.current = createStage(surface, { ...startRef.current, safeTop: () => safeTopRef.current, art })
         setStatus('playing')
       })
     })

@@ -11,8 +11,13 @@ const scope = {};
   let ctx = null, master = null, noiseBuf = null;
   let factory = null; // 平台自己提供音频上下文（抖音小游戏等），见 useContext
 
+  // 苹果手机来电、锁屏后状态是 interrupted，也要恢复
+  function wake() {
+    if (ctx.state === 'running' || ctx.state === 'closed' || !ctx.resume) return;
+    const r = ctx.resume(); if (r && r.catch) r.catch(() => { });
+  }
   function ensure() {
-    if (ctx) { if (ctx.state === 'suspended' && ctx.resume) ctx.resume(); return ctx; }
+    if (ctx) { wake(); return ctx; }
     try {
       if (factory) ctx = factory();
       else if (isWx) ctx = wx.createWebAudioContext ? wx.createWebAudioContext() : null;
@@ -25,7 +30,7 @@ const scope = {};
     const n = Math.floor(ctx.sampleRate * 1.5);
     noiseBuf = ctx.createBuffer(1, n, ctx.sampleRate);
     const d = noiseBuf.getChannelData(0); for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1;
-    if (ctx.state === 'suspended' && ctx.resume) ctx.resume();
+    wake();
     return ctx;
   }
 
