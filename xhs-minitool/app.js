@@ -12,7 +12,7 @@
   'use strict';
 
   var STORAGE_MIN = 9460, WINDOW_INFO_MIN = 9490, VIBRATE_MIN = 9500;
-  var STORE_KEYS = ['ai-progress', 'muted', 'zoom-tip', 'moves', 'undo-left'];
+  var STORE_KEYS = ['ai-progress', 'muted', 'zoom-tip', 'moves', 'undo-left', 'streak', 'streak-top'];
   var miniTool = window.xhs && window.xhs.miniTool;
   var canvas = document.getElementById('game');
   var intro = document.getElementById('intro');
