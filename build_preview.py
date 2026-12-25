@@ -1,6 +1,6 @@
 """生成小红书版的浏览器试玩页：把 xhs-minitool/ 原样复制到输出目录，只在 index.html 里多插一段本地缓存的替身。
 
-用法：python build_xhs.py 1.0.6 && python build_preview.py [输出目录，默认 build/xhs-preview]
+用法：python build_xhs.py 1.0.7 && python build_preview.py [输出目录，默认 build/xhs-preview]
 输出目录里的文件可以直接整包发布成网页（例如 claude.ai 的 Artifact）。
 替身只提供小红书容器的 getStorage / setStorage（存在浏览器里），其余端能力按“旧客户端没有”处理。
 """
