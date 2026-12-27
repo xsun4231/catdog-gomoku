@@ -65,7 +65,9 @@ const RESULT = { [CAT]: '黑猫赢啦', [DOG]: '白狗赢了', [-1]: '谁也没�
 function createGame() {
   return { board: Array.from({ length: N }, () => new Array(N).fill(EMPTY)), turn: CAT, moves: [], winner: 0, winLine: null };
 }
-const inB = (x, y) => x >= 0 && y >= 0 && x < N && y < N;
+const FULL = { x: 0, y: 0, n: N };
+let zone = FULL;
+const inB = (x, y) => x >= zone.x && y >= zone.y && x < zone.x + zone.n && y < zone.y + zone.n;
 function runThrough(b, x, y, dx, dy) {
   const p = b[y][x], cells = [[x, y]];
   let i = x + dx, j = y + dy;
@@ -93,7 +95,7 @@ function place(g, x, y) {
     const r = runThrough(g.board, x, y, dx, dy);
     if (r.length >= 5) { g.winner = g.turn; g.winLine = r; break; }
   }
-  if (!g.winner && g.moves.length === N * N) g.winner = -1; // 平局
+  if (!g.winner && g.moves.length === zone.n * zone.n) g.winner = -1; // 平局
   if (!g.winner) g.turn = 3 - g.turn;
   return true;
 }
@@ -145,7 +147,7 @@ function aiParams(lv) {
 function rankMoves(b, me, defW, noise) {
   const op = 3 - me, mid = (N - 1) / 2, list = [];
   for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
-    if (b[y][x] || !hasNeighbor(b, x, y, 2)) continue;
+    if (b[y][x] || !inB(x, y) || !hasNeighbor(b, x, y, 2)) continue;
     const att = evalPoint(b, x, y, me);
     const s = att * 1.1 + evalPoint(b, x, y, op) * defW - (Math.abs(x - mid) + Math.abs(y - mid)) * 0.5 + Math.random() * noise;
     list.push({ x, y, s, win: att >= 1e6 });
@@ -157,7 +159,7 @@ const WIN_W = [0, 1, 12, 150, 3000, 1e7];
 function evalBoard(b, side) {
   let ms = 0, os = 0, myFour = false, opFour = 0;
   for (const [dx, dy] of DIRS) for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
-    const ex = x + dx * 4, ey = y + dy * 4; if (!inB(ex, ey)) continue;
+    const ex = x + dx * 4, ey = y + dy * 4; if (!inB(x, y) || !inB(ex, ey)) continue;
     let m = 0, o = 0;
     for (let k = 0; k < 5; k++) { const v = b[y + dy * k][x + dx * k]; if (v === side) m++; else if (v) o++; }
     if (m && !o) { ms += WIN_W[m]; if (m === 4) myFour = true; } else if (o && !m) { os += WIN_W[o]; if (o === 4) opFour++; }
@@ -253,6 +255,7 @@ function recordResult(winner) {
   else return; // 平局不变
   store.set('ai-progress', String(aiProgress));
   recordStreak(winner);
+  if (P.onResult) P.onResult(winner);
 }
 
 // ================= 绘制工具 =================
@@ -401,13 +404,21 @@ let tip = { text: '', warn: false }, tipAt = -1e9, zoomTipUntil = 0;
 let aiTimer = null, aiThinking = false, winAt = 0, overlayHidden = false, boardAt = now() + 150, thumpAt = -1e9, iconAt = {};
 let particles = [];
 let W, H, DPR, L = {};
+let view = P.view || null, counted = !(view && view.zone);
 const SIDE_W = 250; // 横屏时棋盘右边至少要空出这么宽
-const FONT = '"PingFang SC","Microsoft YaHei","Hiragino Sans GB",sans-serif';
+const FONT = P.font || '"PingFang SC","Microsoft YaHei","Hiragino Sans GB",sans-serif';
 
 function layout() {
   const s = sysSize(); W = s.w; H = s.h; DPR = Math.min(s.dpr, 3);
   cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR);
   if (P.onResize) P.onResize(W, H);
+  if (view) {
+    tex = null;
+    L = Object.assign({ x0: 0, colW: W, pad: 14, ui: 1 }, view.layout(kit));
+    if (!cam) cam = camTarget();
+    updateTip();
+    return;
+  }
   // 平板/大屏：棋盘尽量撑满，只受屏幕高度和 1000px 上限约束；标题和图标跟着放大
   const pad = 14, top0 = safeTop();
   const ui0 = Math.max(1, Math.min(1.5, Math.min(W, H) / 560)), headerH = Math.round(64 * ui0);
@@ -446,6 +457,7 @@ let cam = null, camV = { l: 0, t: 0, s: 0 }, holdUntil = 0, camMoving = false;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 // 自动范围：从中央 9×9 开始，每颗子四周至少留 2 格，只会越来越大，最后是整个棋盘
 function camTarget() {
+  if (zone !== FULL) return { s: zone.n, l: zone.x, t: zone.y };
   const a = (N - SPAN_START) / 2, b = a + SPAN_START;
   let x0 = a, y0 = a, x1 = b, y1 = b;
   for (const [x, y] of G.moves) {
@@ -511,7 +523,7 @@ function doPlace(x, y) {
   if (upTier >= 3 && !G.winner) Sfx.tierUp(upTier);
   thumpAt = t + DROP_MS;
   if (G.winner || !inView(x, y)) holdUntil = 0; // 分出胜负、或这一手落在视野外：马上恢复视角
-  if (G.winner) { winAt = t; overlayHidden = false; if (mode === 'ai') recordResult(G.winner); if (G.winner > 0) confetti(); Sfx.win(G.winner, 0.6); }
+  if (G.winner) { winAt = t; overlayHidden = false; if (mode === 'ai' && counted) recordResult(G.winner); if (G.winner > 0) confetti(); Sfx.win(G.winner, 0.6); }
   else if (mode === 'ai' && G.turn === DOG) think(520);
   if (G.winner) asking = false;
   updateTip();
@@ -520,7 +532,7 @@ function doPlace(x, y) {
 }
 function think(ms) {
   aiThinking = true;
-  aiTimer = setTimeout(() => { aiTimer = null; aiThinking = false; const m = aiMove(G, aiLevel()); if (m) doPlace(m[0], m[1]); }, ms);
+  aiTimer = setTimeout(() => { aiTimer = null; aiThinking = false; const m = aiMove(G, zone === FULL ? aiLevel() : Math.min(aiLevel(), 4)); if (m) doPlace(m[0], m[1]); }, ms);
 }
 // 接着下别处带来的棋谱：棋子按顺序落下，轮到白狗就让它想；已经分出胜负的只展示结果，不再记一次输赢
 function loadMoves(list) {
@@ -563,7 +575,7 @@ const FIVE = 1e6, OPEN_FOUR = 6e4;
 function countSpots(side, score) {
   const b = G.board;
   let n = 0;
-  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) if (!b[y][x] && hasNeighbor(b, x, y, 1) && evalPoint(b, x, y, side) >= score) n++;
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) if (!b[y][x] && inB(x, y) && hasNeighbor(b, x, y, 1) && evalPoint(b, x, y, side) >= score) n++;
   return n;
 }
 function tipNow() {
@@ -594,12 +606,12 @@ function askRestart() {
 }
 const countsAsLoss = () => G.moves.length - dealt >= COUNT_MOVES;
 function giveUp() {
-  if (countsAsLoss() && mode === 'ai') recordResult(DOG); // 中途重开算输，防止快输时重开躲降级
+  if (countsAsLoss() && mode === 'ai' && counted) recordResult(DOG); // 中途重开算输，防止快输时重开躲降级
   restart();
 }
 // 返回 / 退出：小游戏里退出，网页里回到上一页
 function goBack() { if (P.exit) P.exit(); }
-function restart() { boardAt = now(); cancelAI(); G = createGame(); tiers = computeTiers(G.board); placedAt = {}; popAt = {}; nudgeAt = {}; lastMove = null; ghost = null; particles = []; holdUntil = 0; undoLeft = UNDO_MAX; dealt = 0; asking = false; ranking = false; streakNote = ''; zoomTipUntil = 0; updateTip(); changed(); }
+function restart() { boardAt = now(); cancelAI(); G = createGame(); refit(); counted = zone === FULL; tiers = computeTiers(G.board); placedAt = {}; popAt = {}; nudgeAt = {}; lastMove = null; ghost = null; particles = []; holdUntil = 0; undoLeft = UNDO_MAX; dealt = 0; asking = false; ranking = false; streakNote = ''; zoomTipUntil = 0; updateTip(); changed(); }
 
 // ================= 粒子 =================
 // 小爱心跟着棋盘走：位置用格坐标（grid: true），速度仍是像素
@@ -672,6 +684,13 @@ function drawBackground(t) {
     c.restore();
   });
 }
+function drawTitleArt(t, mid, ty, avail, maxH) {
+  const ti = img('title.png'); if (!ti) return false;
+  const th = Math.min(maxH, avail * ti.height / ti.width), tw = th * ti.width / ti.height, s = 1 + 0.018 * Math.sin(t / 420);
+  c.save(); c.translate(mid, ty + th / 2 + Math.sin(t / 650) * th * 0.05); c.rotate(Math.sin(t / 1300) * 0.025); c.scale(s, 2 - s);
+  c.drawImage(ti, -tw / 2, -th, tw, th); c.restore();
+  return true;
+}
 function drawHeader(t) {
   const mid = W / 2, y = L.headerY;
   c.textAlign = 'center'; c.textBaseline = 'middle';
@@ -679,10 +698,7 @@ function drawHeader(t) {
   const ti = img('title.png');
   if (ti) {
     const left = L.icons.mute.x + L.icons.mute.w + 4, right = L.icons.restart.x - 4;
-    const avail = Math.min(right - mid, mid - left) * 2, th = Math.min(L.headerH * 0.95, avail * ti.height / ti.width), tw = th * ti.width / ti.height;
-    const s = 1 + 0.018 * Math.sin(t / 420);
-    c.save(); c.translate(mid, ty + th / 2 + Math.sin(t / 650) * th * 0.05); c.rotate(Math.sin(t / 1300) * 0.025); c.scale(s, 2 - s);
-    c.drawImage(ti, -tw / 2, -th, tw, th); c.restore();
+    drawTitleArt(t, mid, ty, Math.min(right - mid, mid - left) * 2, L.headerH * 0.95);
   } else {
     c.font = 'bold ' + fs + 'px ' + FONT;
     c.lineJoin = 'round'; c.strokeStyle = 'rgba(214,160,120,0.35)'; c.lineWidth = fs * 0.3; c.strokeText('猫狗五子棋', mid, ty + fs * 0.07);
@@ -746,7 +762,7 @@ function drawBoard(t) {
   const th = THEME, S = size + 16, bx = x - 8, by = y - 8;
   const fr = img('frame.png'), bm = boardMotion(t);
   c.save();
-  c.translate(W / 2, by + S); c.scale(1 + bm.q, 1 - bm.q); c.translate(-W / 2, -(by + S) + bm.dy);
+  c.translate(x + size / 2, by + S); c.scale(1 + bm.q, 1 - bm.q); c.translate(-x - size / 2, -(by + S) + bm.dy);
   const fsx = S / (FR.x1 - FR.x0), fsy = S / (FR.y1 - FR.y0), fx = bx - FR.x0 * fsx, fy = by - FR.y0 * fsy;
   if (!fr) {
     const lip = Math.round(7 * L.ui);
@@ -756,10 +772,11 @@ function drawBoard(t) {
     const eg = c.createLinearGradient(0, by, 0, by + S); eg.addColorStop(0, th.edgeTop); eg.addColorStop(1, th.edge);
     c.fillStyle = eg; rr(bx, by, S, S, 18); c.fill();
   }
-  c.save();
-  if (fr) { c.beginPath(); for (let i = 0; i < HOLE.length; i += 2) c[i ? 'lineTo' : 'moveTo'](fx + HOLE[i] * fsx, fy + HOLE[i + 1] * fsy); c.closePath(); }
-  else rr(bx, by, S, S, 18);
-  c.clip();
+  const main = c, layer = view && boardLayer(fx, fy, fsx, fsy, bx, by, S, fr);
+  if (layer) c = layer.g; else c.save();
+  if (!layer && fr) { c.beginPath(); for (let i = 0; i < HOLE.length; i += 2) c[i ? 'lineTo' : 'moveTo'](fx + HOLE[i] * fsx, fy + HOLE[i + 1] * fsy); c.closePath(); }
+  else if (!layer) rr(bx, by, S, S, 18);
+  if (!layer) c.clip();
   const z = cell / cell0, grass = getTex();
   if (grass) c.drawImage(grass, x - (cam.l * cell0 + texPad()) * z, y - (cam.t * cell0 + texPad()) * z, texSize() * z, texSize() * z);
   else { c.fillStyle = '#b5dc85'; c.fillRect(bx - cell0, by - cell0, S + cell0 * 2, S + cell0 * 2); }
@@ -819,7 +836,10 @@ function drawBoard(t) {
     drawPet(cx(ghost[0]), cy(ghost[1]), r, G.turn, tier, { t, alpha: 0.5 });
   }
   if (!fr) { c.strokeStyle = 'rgba(70,120,45,0.16)'; c.lineWidth = 12; rr(bx, by, S, S, 18); c.stroke(); }
-  c.restore();
+  if (layer) {
+    c.setTransform(1, 0, 0, 1, 0, 0); c.globalCompositeOperation = 'destination-in'; c.drawImage(layer.mask, 0, 0); c.globalCompositeOperation = 'source-over';
+    c = main; c.drawImage(layer.k, layer.x, layer.y, layer.w, layer.h);
+  } else c.restore();
   if (fr) {
     const sh = (FR.h - FR.y1) * fsy * FR.soil;
     c.drawImage(fr, 0, 0, FR.w, FR.y1, fx, fy, FR.w * fsx, FR.y1 * fsy);
@@ -827,7 +847,49 @@ function drawBoard(t) {
   } else { c.strokeStyle = 'rgba(255,255,255,0.5)'; c.lineWidth = 2; rr(bx + 1, by + 1, S - 2, S - 2, 17); c.stroke(); }
   c.restore();
 }
+let layerNow = null;
+function boardLayer(fx, fy, fsx, fsy, bx, by, S, fr) {
+  const key = [bx, by, S, DPR, !!fr].join();
+  if (!layerNow || layerNow.key !== key) {
+    const x = Math.floor(bx - S * 0.08), y = Math.floor(by - S * 0.08), w = Math.ceil(S * 1.16) + 2, h = w, pw = Math.ceil(w * DPR), ph = Math.ceil(h * DPR);
+    const k = makeCanvas(pw, ph, 1), mask = makeCanvas(pw, ph, 2), g = k.getContext('2d'), m = mask.getContext('2d');
+    m.setTransform(DPR, 0, 0, DPR, -x * DPR, -y * DPR); m.fillStyle = '#000'; m.beginPath();
+    if (fr) for (let i = 0; i < HOLE.length; i += 2) m[i ? 'lineTo' : 'moveTo'](fx + HOLE[i] * fsx, fy + HOLE[i + 1] * fsy);
+    else m.rect(bx, by, S, S);
+    m.closePath(); m.fill();
+    layerNow = { key, k, g, mask, x, y, w: pw / DPR, h: ph / DPR };
+  }
+  const g = layerNow.g;
+  g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1; g.clearRect(0, 0, layerNow.k.width, layerNow.k.height);
+  g.setTransform(DPR, 0, 0, DPR, -layerNow.x * DPR, -layerNow.y * DPR);
+  return layerNow;
+}
+let lights = null;
+function lightSprites() {
+  if (lights) return lights;
+  const spot = (col, a) => {
+    const k = makeCanvas(128, 128, 'spot' + a), g = k.getContext('2d');
+    g.fillStyle = '#000'; g.fillRect(0, 0, 1, 1); g.clearRect(0, 0, 128, 128);
+    const q = g.createRadialGradient(64, 64, 0, 64, 64, 64); q.addColorStop(0, 'rgba(' + col + ',' + a + ')'); q.addColorStop(1, 'rgba(' + col + ',0)');
+    g.fillStyle = q; g.fillRect(0, 0, 128, 128); return k;
+  };
+  const band = makeCanvas(384, 128, 'band'), g = band.getContext('2d');
+  g.fillStyle = '#000'; g.fillRect(0, 0, 1, 1); g.clearRect(0, 0, 384, 128);
+  const q = g.createLinearGradient(160, 0, 224, 64); q.addColorStop(0, 'rgba(255,255,230,0)'); q.addColorStop(0.5, 'rgba(255,255,230,0.13)'); q.addColorStop(1, 'rgba(255,255,230,0)');
+  g.fillStyle = q; g.fillRect(0, 0, 384, 128);
+  return (lights = { dark: spot('60,110,40', 0.09), sun: spot('255,250,210', 0.16), band });
+}
+function drawLightSprites(t, bx, by, S) {
+  const im = lightSprites();
+  for (let k = 0; k < 3; k++) {
+    const px = bx + ((((t / (26000 + k * 9000) + k * 0.37) % 1) * 1.6) - 0.3) * S, py = by + (0.18 + 0.32 * k) * S + Math.sin(t / 5000 + k) * S * 0.06, r = S * (0.22 + 0.06 * k);
+    c.drawImage(k === 1 ? im.sun : im.dark, px - r, py - r, r * 2, r * 2);
+  }
+  const ph = (t % 8000) / 8000;
+  if (ph < 0.4) c.drawImage(im.band, bx - S * 2 + ph / 0.4 * S * 2, by, S * 3, S);
+}
 function drawGrassLight(t, bx, by, S) {
+  if (view) { drawLightSprites(t, bx, by, S); return; }
   for (let k = 0; k < 3; k++) {
     const px = bx + ((((t / (26000 + k * 9000) + k * 0.37) % 1) * 1.6) - 0.3) * S, py = by + (0.18 + 0.32 * k) * S + Math.sin(t / 5000 + k) * S * 0.06, r = S * (0.22 + 0.06 * k);
     const g = c.createRadialGradient(px, py, 0, px, py, r);
@@ -842,7 +904,8 @@ function drawGrassLight(t, bx, by, S) {
     c.fillStyle = g; c.fillRect(bx, by, S, S);
   }
 }
-function drawTurn(t) {
+function drawTurn(t) { drawSides(t); drawUndo(t); drawStreak(t); }
+function drawSides(t, note) {
   if (zoomTipUntil && t >= zoomTipUntil) { zoomTipUntil = 0; updateTip(); }
   const y = L.turn.y + boardMotion(t).dy, h = L.turn.h, mid = L.turn.x, u = L.turn.ui;
   // 两个头像的位置按最长的提示留够宽度，换文字时头像不会跟着跳
@@ -865,11 +928,9 @@ function drawTurn(t) {
   const pop = 1 + jelly(t - tipAt, 0.12);
   c.save(); c.translate(mid, y + h * 0.08); c.scale(pop, 2 - pop);
   c.font = 'bold ' + fs + 'px ' + FONT; c.textAlign = 'center'; c.textBaseline = 'middle';
-  c.lineJoin = 'round'; c.strokeStyle = 'rgba(255,253,248,0.9)'; c.lineWidth = fs * 0.28; c.strokeText(tip.text, 0, 0);
-  c.fillStyle = tip.warn ? '#c93f5f' : '#6b4a3a'; c.fillText(tip.text, 0, 0);
+  c.lineJoin = 'round'; c.strokeStyle = 'rgba(255,253,248,0.9)'; c.lineWidth = fs * 0.28; c.strokeText(note || tip.text, 0, 0);
+  c.fillStyle = tip.warn || note ? '#c93f5f' : '#6b4a3a'; c.fillText(note || tip.text, 0, 0);
   c.restore();
-  drawUndo(t);
-  drawStreak(t);
 }
 // 悔棋键：后面三个爪印是这一局还剩几次
 function drawUndo(t) {
@@ -1089,6 +1150,7 @@ function frame() {
   const t = now(), dt = Math.min(0.05, (t - lastT) / 1000); lastT = t;
   stepParticles(dt); stepCam(t, dt);
   c.setTransform(DPR, 0, 0, DPR, 0, 0);
+  if (view) { drawBackground(t); view.draw(kit, t); drawParticles(); return; }
   drawBackground(t); drawHeader(t); drawBoard(t); drawTurn(t); drawParticles(); drawOverlay(t); drawAsk(t); drawRank(t);
 }
 let loop = 0; // 每次开跑换一个号，旧的循环发现号变了就停
@@ -1158,6 +1220,7 @@ function onWheel(px, py, dy) {
   zoomCam(px, py, px, py, Math.exp(-clamp(dy, -120, 120) * 0.002)); ghost = null; holdUntil = Infinity;
 }
 function onDown(px, py, p) {
+  if (view) { view.tap(kit, px, py, p); return; }
   if (L.rank) { if (hit(L.rank.btn, px, py) || !hit(L.rank, px, py)) ranking = false; return; }
   if (L.ask) {
     if (hit(L.ask.stay, px, py) || !hit(L.ask, px, py)) asking = false;
@@ -1178,11 +1241,44 @@ function onDown(px, py, p) {
 }
 function onHover(px, py) { const p = cellAt(px, py); ghost = p && canHumanMove() && !G.board[p[1]][p[0]] ? p : null; }
 
+function refit() {
+  const z = view && view.zone;
+  zone = z && G.moves.every(([x, y]) => x >= z.x && y >= z.y && x < z.x + z.n && y < z.y + z.n) ? z : FULL;
+}
+function setView(v) {
+  view = v; asking = false; ghost = null; holdUntil = 0; fingers = {}; pressPt = null; pinched = false;
+  if (!v.zone && G.winner && !counted) restart();
+  else { refit(); if (!v.zone) counted = true; }
+  layout();
+}
+function resumeGame(moves, left) {
+  if (G.moves.length || G.winner) return;
+  undoLeft = left >= 0 ? Math.min(UNDO_MAX, left) : UNDO_MAX;
+  loadMoves(moves); refit(); updateTip();
+}
+function reloadProgress(results) {
+  const n = parseInt(store.get('ai-progress'), 10);
+  aiProgress = n >= 0 ? Math.min(20, n) : 0;
+  streak = readStreak(); streakTop = readStreakTop();
+  results.forEach(recordResult);
+}
+const kit = {
+  get c() { return c; }, get W() { return W; }, get H() { return H; }, get L() { return L; }, get font() { return FONT; },
+  get winner() { return G.winner; }, get moveCount() { return G.moves.length; }, get asking() { return asking; },
+  get tight() { return zone !== FULL; }, get undoLeft() { return undoLeft; }, get winAt() { return winAt; }, get streakNote() { return streakNote; },
+  get streak() { return streak.n; }, get bestStreak() { return streakTop.reduce((m, r) => Math.max(m, r.n), streak.n); },
+  FR, UNDO_MAX, now, rr, paw, star4, jelly, img, hit, canUndo, countsAsLoss,
+  drawBoard, drawSides, drawTitleArt, drawWinArt, boardMotion,
+  bump(id) { iconAt[id] = now(); }, bumpOf(id, t) { return jelly(t - (iconAt[id] == null ? -1e9 : iconAt[id]), 0.2); },
+  restart, askRestart, giveUp, undo, stay() { asking = false; },
+  play(p) { if (p && canHumanMove() && !G.board[p[1]][p[0]]) doPlace(p[0], p[1]); },
+};
+refit();
 if (P.moves) loadMoves(P.moves);
 layout();
 run();
 Sfx.greet(); // 进游戏 / 刷新时的开场音
-return { onPress, onMove, onRelease, onCancel, onHover, onWheel, layout, suspend, resume };
+return { onPress, onMove, onRelease, onCancel, onHover, onWheel, layout, suspend, resume, setView, resumeGame, reloadProgress };
 }
 if (typeof module !== 'undefined' && module.exports) module.exports = { createCatDogGomoku: createGame_ };
 root.createCatDogGomoku = createGame_;

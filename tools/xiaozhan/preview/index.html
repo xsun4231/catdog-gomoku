@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>001 猫狗五子棋（抖音小站版）</title>
+<meta name="claude:search" content="猫狗五子棋的网页试玩页：黑猫对白狗的五子棋小游戏。先在 7×7 小棋盘上点着下，再进 15×15 大棋盘接着玩，连子越长棋子越进化。画面是草地棋盘和卡通猫狗头，按手机竖屏排版。">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#ffeeda}
+body{display:grid;place-items:center}
+main{position:relative;width:100%;height:100%;overflow:hidden}
+iframe{display:block;width:100%;height:100%;border:0}
+@media(min-width:560px) and (min-height:560px){body{background:#e9c9a4}main{width:min(100%,calc(96vh * .5));min-width:360px;height:min(96vh,844px);border-radius:28px;box-shadow:0 12px 40px #7a4a2255}}
+#back{position:absolute;left:12px;top:10px;height:44px;padding:0 16px;border:0;border-radius:22px;background:#6b4226;color:#fff;font:700 16px/44px "PingFang SC","Microsoft YaHei",sans-serif;cursor:pointer}
+#back:focus-visible{outline:3px solid #ffb454}
+#side{position:absolute;right:10px;top:49%;height:36%;display:flex;flex-direction:column;justify-content:space-between;pointer-events:none}
+#side span{width:42px;height:42px;border-radius:50%;background:#6b422633;color:#5a3720;font:13px/42px "PingFang SC","Microsoft YaHei",sans-serif;text-align:center}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+<iframe id="game" src="game.html" title="猫狗五子棋" allow="autoplay"></iframe>
+<div id="side" aria-hidden="true"><span>头像</span><span>点赞</span><span>评论</span><span>分享</span></div>
+<button id="back" hidden>返回视频流</button>
+</main>
+<script>
+{
+const frame = document.getElementById('game'), back = document.getElementById('back'), side = document.getElementById('side');
+addEventListener('message', e => {
+  if (e.source !== frame.contentWindow || !e.data || !e.data.scene) return;
+  back.hidden = e.data.scene !== 'detail';
+  side.hidden = e.data.scene === 'detail';
+});
+back.addEventListener('click', () => frame.contentWindow.postMessage('back', '*'));
+}
+</script>
+</body>
+</html>
