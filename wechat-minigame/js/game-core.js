@@ -215,11 +215,44 @@ function toggleMute() {
   if (!muted) Sfx.tierUp(3); // 打开声音时“叮”一下
 }
 const aiLevel = () => Math.min(10, Math.floor(aiProgress / 2));
+const STREAK_ROWS = 5, STREAK_MIN = 2;
+function readStreak() {
+  try { const v = JSON.parse(store.get('streak')); if (v && v.n > 0 && typeof v.d === 'string') return { n: Math.floor(v.n), d: v.d }; } catch (e) { }
+  return { n: 0, d: '' };
+}
+function readStreakTop() {
+  try { const l = JSON.parse(store.get('streak-top')); if (Array.isArray(l)) return l.filter(r => r && r.n >= STREAK_MIN && typeof r.d === 'string').map(r => ({ n: Math.floor(r.n), d: r.d })).slice(0, STREAK_ROWS); } catch (e) { }
+  return [];
+}
+let streak = readStreak(), streakTop = readStreakTop(), streakNote = '', streakAt = -1e9, ranking = false, rankAt = 0;
+const today = () => { const d = new Date(); return d.getFullYear() + '.' + (d.getMonth() + 1) + '.' + d.getDate(); };
+function streakRows() {
+  const rows = streakTop.map(r => ({ n: r.n, d: r.d, live: false }));
+  if (streak.n >= STREAK_MIN) rows.push({ n: streak.n, d: streak.d, live: true });
+  return rows.sort((a, b) => b.n - a.n).slice(0, STREAK_ROWS);
+}
+function recordStreak(winner) {
+  if (winner === CAT) {
+    const best = streakTop.reduce((m, r) => Math.max(m, r.n), 0);
+    streak = { n: streak.n + 1, d: today() };
+    streakNote = streak.n < STREAK_MIN ? '' : streak.n + ' 连胜' + (streak.n > best ? ' · 新纪录' : '');
+    streakAt = now();
+  } else {
+    if (streak.n >= STREAK_MIN) {
+      streakNote = '连胜停在 ' + streak.n;
+      streakTop = streakTop.concat([streak]).sort((a, b) => b.n - a.n).slice(0, STREAK_ROWS);
+      store.set('streak-top', JSON.stringify(streakTop));
+    }
+    streak = { n: 0, d: '' };
+  }
+  store.set('streak', JSON.stringify(streak));
+}
 function recordResult(winner) {
   if (winner === CAT) aiProgress = Math.min(20, aiProgress + 1);
   else if (winner === DOG) aiProgress = Math.max(0, aiProgress - 2);
   else return; // 平局不变
   store.set('ai-progress', String(aiProgress));
+  recordStreak(winner);
 }
 
 // ================= 绘制工具 =================
@@ -396,7 +429,9 @@ function layout() {
   const rowY = side ? L.board.y + size / 2 - (turnH + undoH) / 2 : L.board.y + size + 8 + Math.round((size + 16) * fbot);
   L.turn = { x: rowX, y: rowY + turnH * 0.5, h: turnH, ui: ui0 };
   const uw = Math.round(132 * ui0), uh = Math.round(36 * ui0);
-  L.undo = { x: rowX - uw / 2, y: rowY + turnH + (undoH - uh) * 0.6, w: uw, h: uh };
+  const sw = Math.round(96 * ui0), sg = Math.round(10 * ui0), ux = rowX - (uw + sg + sw) / 2, uy = rowY + turnH + (undoH - uh) * 0.6;
+  L.undo = { x: ux, y: uy, w: uw, h: uh };
+  L.streak = { x: ux + uw + sg, y: uy, w: sw, h: uh };
   const iy = L.headerY + headerH * 0.44, ir = Math.round(18 * ui);
   tex = null;
   const muteX = P.exit ? x0 + pad + ir * 2 + Math.round(10 * ui) : x0 + pad;
@@ -564,7 +599,7 @@ function giveUp() {
 }
 // 返回 / 退出：小游戏里退出，网页里回到上一页
 function goBack() { if (P.exit) P.exit(); }
-function restart() { boardAt = now(); cancelAI(); G = createGame(); tiers = computeTiers(G.board); placedAt = {}; popAt = {}; nudgeAt = {}; lastMove = null; ghost = null; particles = []; holdUntil = 0; undoLeft = UNDO_MAX; dealt = 0; asking = false; zoomTipUntil = 0; updateTip(); changed(); }
+function restart() { boardAt = now(); cancelAI(); G = createGame(); tiers = computeTiers(G.board); placedAt = {}; popAt = {}; nudgeAt = {}; lastMove = null; ghost = null; particles = []; holdUntil = 0; undoLeft = UNDO_MAX; dealt = 0; asking = false; ranking = false; streakNote = ''; zoomTipUntil = 0; updateTip(); changed(); }
 
 // ================= 粒子 =================
 // 小爱心跟着棋盘走：位置用格坐标（grid: true），速度仍是像素
@@ -834,6 +869,7 @@ function drawTurn(t) {
   c.fillStyle = tip.warn ? '#c93f5f' : '#6b4a3a'; c.fillText(tip.text, 0, 0);
   c.restore();
   drawUndo(t);
+  drawStreak(t);
 }
 // 悔棋键：后面三个爪印是这一局还剩几次
 function drawUndo(t) {
@@ -849,6 +885,63 @@ function drawUndo(t) {
   for (let k = 0; k < UNDO_MAX; k++) { c.fillStyle = usable && k < undoLeft ? '#ff93a8' : 'rgba(107,74,58,0.18)'; paw(b.w * 0.14 + k * 15 * u, u, 6 * u); }
   c.restore();
 }
+function drawStreak(t) {
+  const b = L.streak, u = L.turn.ui, fs = Math.round(15 * u), q = jelly(t - Math.max(iconAt.streak || -1e9, streakAt + 700), 0.2), on = streak.n >= STREAK_MIN;
+  c.save(); c.translate(b.x + b.w / 2, b.y + b.h / 2 + boardMotion(t).dy); c.scale(1 + q, 1 - q);
+  c.fillStyle = 'rgba(214,160,120,0.35)'; rr(-b.w / 2, -b.h / 2 + 3 * u, b.w, b.h, b.h / 2); c.fill();
+  c.fillStyle = on ? '#fff3c9' : '#fffdf8'; rr(-b.w / 2, -b.h / 2, b.w, b.h, b.h / 2); c.fill();
+  c.strokeStyle = on ? '#f3cf7a' : '#efd2b4'; c.lineWidth = 1.5 * u; c.stroke();
+  c.fillStyle = '#ffc24a'; star4(-b.w * 0.31, u * 0.5, 7 * u);
+  c.font = 'bold ' + fs + 'px ' + FONT; c.textAlign = 'center'; c.textBaseline = 'middle';
+  c.fillStyle = '#6b4a3a'; c.fillText(on ? streak.n + ' 连胜' : '连胜榜', b.w * 0.07, u * 0.5);
+  c.restore();
+}
+function drawStreakNote(x, y, w) {
+  if (!streakNote) return;
+  const bh = 26; c.font = 'bold 14px ' + FONT;
+  const bw = c.measureText(streakNote).width + 28;
+  c.save(); c.translate(x + w / 2, y);
+  c.fillStyle = 'rgba(120,70,40,0.22)'; rr(-bw / 2, -bh / 2 + 3, bw, bh, bh / 2); c.fill();
+  c.fillStyle = '#fffaf2'; rr(-bw / 2, -bh / 2, bw, bh, bh / 2); c.fill();
+  c.strokeStyle = G.winner === CAT ? '#ffd76e' : '#bfe0f7'; c.lineWidth = 2; c.stroke();
+  c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillStyle = G.winner === CAT ? '#d9603f' : '#6b4a3a'; c.fillText(streakNote, 0, 1);
+  c.restore();
+}
+function drawRank(t) {
+  L.rank = null;
+  if (!ranking) return;
+  const u = L.ui, a = Math.min(1, (t - rankAt) / 160), w = Math.min(290, W / u - 32), rowH = 36, rows = streakRows();
+  const h = 66 + STREAK_ROWS * rowH + 84, ccy = L.board.y + L.board.size / 2;
+  c.fillStyle = 'rgba(60,35,20,' + 0.35 * a + ')'; c.fillRect(0, 0, W, H);
+  const pop = 1 - (1 - a) * 0.15 + jelly(t - rankAt - 60, 0.05), x = -w / 2, y = -h / 2;
+  c.save(); c.globalAlpha = a; c.translate(W / 2, ccy); c.scale(u * pop, u * pop);
+  c.fillStyle = 'rgba(120,70,40,0.22)'; rr(x, y + 6, w, h, 24); c.fill();
+  c.fillStyle = '#fffaf2'; rr(x, y, w, h, 24); c.fill(); c.strokeStyle = '#f0cfa8'; c.lineWidth = 2; c.stroke();
+  c.fillStyle = 'rgba(240,190,150,0.35)'; paw(x + 24, y + 26, 8); paw(-x - 24, y + 26, 8);
+  c.textAlign = 'center'; c.textBaseline = 'middle';
+  c.fillStyle = '#6b4a3a'; c.font = 'bold 19px ' + FONT; c.fillText('我的连胜榜', 0, y + 36);
+  const medal = ['#ffd76e', '#d9e2ec', '#f2c29b'];
+  for (let k = 0; k < STREAK_ROWS; k++) {
+    const r = rows[k], ry = y + 66 + k * rowH, cy = ry + rowH / 2;
+    if (r && r.live) { c.fillStyle = 'rgba(255,147,168,0.16)'; rr(x + 14, ry + 2, w - 28, rowH - 4, 12); c.fill(); }
+    c.globalAlpha = a * (r ? 1 : 0.45);
+    c.fillStyle = k < 3 ? medal[k] : '#f3e6d6'; c.beginPath(); c.arc(x + 38, cy, 12, 0, Math.PI * 2); c.fill();
+    c.fillStyle = '#6b4a3a'; c.font = 'bold 14px ' + FONT; c.textAlign = 'center'; c.fillText(String(k + 1), x + 38, cy + 1);
+    c.textAlign = 'left'; c.font = 'bold 16px ' + FONT; c.fillText(r ? r.n + ' 连胜' : '—', x + 62, cy + 1);
+    if (r) { c.textAlign = 'right'; c.font = (r.live ? 'bold ' : '') + '13px ' + FONT; c.fillStyle = r.live ? '#e8607f' : '#a58a78'; c.fillText(r.live ? '进行中' : r.d, -x - 24, cy + 1); }
+    c.globalAlpha = a;
+  }
+  c.textAlign = 'center'; c.fillStyle = '#8a6a58'; c.font = '13px ' + FONT;
+  c.fillText(rows.length ? '输一局，连胜就从头算' : streak.n ? '已经赢了 1 局，再赢一局就上榜' : '连赢两局就能上榜', 0, y + 66 + STREAK_ROWS * rowH + 14);
+  const bw = 150, bh = 44, bx = -bw / 2, by = y + h - bh - 16;
+  c.fillStyle = '#e8798f'; rr(bx, by + 3, bw, bh, bh / 2); c.fill();
+  c.fillStyle = '#ff93a8'; rr(bx, by, bw, bh, bh / 2); c.fill();
+  c.font = 'bold 16px ' + FONT;
+  c.strokeStyle = 'rgba(214,90,120,0.6)'; c.lineWidth = 3; c.lineJoin = 'round'; c.strokeText('知道了', 0, by + bh / 2);
+  c.fillStyle = '#fff'; c.fillText('知道了', 0, by + bh / 2);
+  c.restore();
+  L.rank = { x: W / 2 + x * u, y: ccy + y * u, w: w * u, h: h * u, btn: { x: W / 2 + bx * u, y: ccy + by * u, w: bw * u, h: bh * u } };
+}
 // 重开前的确认框
 function drawAsk(t) {
   L.ask = null;
@@ -862,7 +955,7 @@ function drawAsk(t) {
   c.fillStyle = 'rgba(240,190,150,0.35)'; paw(x + 24, y + 26, 8); paw(-x - 24, y + 26, 8);
   c.textAlign = 'center'; c.textBaseline = 'middle';
   c.fillStyle = '#6b4a3a'; c.font = 'bold 19px ' + FONT; c.fillText('这局不下了？', 0, y + 40);
-  c.fillStyle = '#8a6a58'; c.font = '14px ' + FONT; c.fillText(countsAsLoss() ? '现在重开，这局算白狗赢' : '才刚开始，重开不算输赢', 0, y + 70);
+  c.fillStyle = '#8a6a58'; c.font = '14px ' + FONT; c.fillText(!countsAsLoss() ? '才刚开始，重开不算输赢' : streak.n >= STREAK_MIN ? '现在重开算白狗赢，' + streak.n + ' 连胜会断' : '现在重开，这局算白狗赢', 0, y + 70);
   const bw = (w - 48) / 2, bh = 46, by = y + h - bh - 20;
   const leave = { x: x + 18, y: by }, stay = { x: -x - 18 - bw, y: by };
   c.fillStyle = '#fffdf8'; rr(leave.x, by, bw, bh, bh / 2); c.fill(); c.strokeStyle = '#efd2b4'; c.lineWidth = 2; c.stroke();
@@ -945,6 +1038,7 @@ function drawOverlay(t) {
       else { drawPet(W / 2 - 50, y + h * 0.45, 28, CAT, 3, { t }); drawPet(W / 2 + 40, y + h * 0.45, 28, DOG, 3, { t }); }
     }
     drawResultName(x, y, w);
+    drawStreakNote(x, y + h * 0.69, w);
     const BX = 148 / 480, BY = 394 / 526, BW = 184 / 480, BH = 66 / 526;
     const bw = w * BW, bh = h * BH, bx = x + w * BX, by = y + h * BY, ps = 1 + 0.04 * Math.sin(t / 240) + jelly(t - (iconAt.card || -1e9), 0.2);
     c.save(); c.translate(bx + bw / 2, by + bh / 2); c.scale(ps, 2 - ps);
@@ -977,6 +1071,7 @@ function drawOverlay(t) {
   else if (G.winner === DOG) PetArt.drawDogSleep(c, W / 2 - 18, y + 88, 36, PetArt.breedForTier(DOG, LINEUP, 5), tt);
   else { drawPet(W / 2 - 50, y + 92, 28, CAT, 3, { t }); drawPet(W / 2 + 40, y + 92, 28, DOG, 3, { t }); }
   drawResultName(x, y, w);
+  drawStreakNote(x, y + 142, w);
   const bw = 160, bx = W / 2 - bw / 2, by = y + 160;
   c.fillStyle = '#e8798f'; rr(bx, by + 4, bw, 50, 25); c.fill();
   const bg = c.createLinearGradient(0, by, 0, by + 50); bg.addColorStop(0, '#ffb5c4'); bg.addColorStop(1, '#ff93a8');
@@ -994,7 +1089,7 @@ function frame() {
   const t = now(), dt = Math.min(0.05, (t - lastT) / 1000); lastT = t;
   stepParticles(dt); stepCam(t, dt);
   c.setTransform(DPR, 0, 0, DPR, 0, 0);
-  drawBackground(t); drawHeader(t); drawBoard(t); drawTurn(t); drawParticles(); drawOverlay(t); drawAsk(t);
+  drawBackground(t); drawHeader(t); drawBoard(t); drawTurn(t); drawParticles(); drawOverlay(t); drawAsk(t); drawRank(t);
 }
 let loop = 0; // 每次开跑换一个号，旧的循环发现号变了就停
 function run() {
@@ -1030,12 +1125,12 @@ function onPress(px, py, id) {
   if (!touching()) pinched = now() < holdUntil; // 保持期间再按住，视角也别动
   fingers[id || 0] = { x: px, y: py };
   if (touchCount() === 1) pressPt = { x: px, y: py, cell: cellAt(px, py) }; // 按下时就定好格子，镜头在动也不会落偏
-  else { pressPt = null; ghost = null; if (!L.card && !L.ask) pinched = true; }
+  else { pressPt = null; ghost = null; if (!L.card && !L.ask && !L.rank) pinched = true; }
 }
 function onMove(px, py, id) {
   const f = fingers[id || 0]; if (!f) return;
   const ids = Object.keys(fingers);
-  if (ids.length < 2 || L.card || L.ask) { f.x = px; f.y = py; return; }
+  if (ids.length < 2 || L.card || L.ask || L.rank) { f.x = px; f.y = py; return; }
   const a = fingers[ids[0]], b = fingers[ids[1]];
   const ox = (a.x + b.x) / 2, oy = (a.y + b.y) / 2, od = Math.hypot(a.x - b.x, a.y - b.y);
   f.x = px; f.y = py;
@@ -1059,10 +1154,11 @@ function onRelease(px, py, isTouch, id) {
 }
 // 鼠标滚轮 / 触控板：以指针为中心缩放
 function onWheel(px, py, dy) {
-  if (L.card || L.ask || !cellAt(px, py)) return;
+  if (L.card || L.ask || L.rank || !cellAt(px, py)) return;
   zoomCam(px, py, px, py, Math.exp(-clamp(dy, -120, 120) * 0.002)); ghost = null; holdUntil = Infinity;
 }
 function onDown(px, py, p) {
+  if (L.rank) { if (hit(L.rank.btn, px, py) || !hit(L.rank, px, py)) ranking = false; return; }
   if (L.ask) {
     if (hit(L.ask.stay, px, py) || !hit(L.ask, px, py)) asking = false;
     else if (hit(L.ask.leave, px, py)) giveUp();
@@ -1073,6 +1169,7 @@ function onDown(px, py, p) {
   if (hit(L.icons.mute, px, py)) { iconAt.mute = now(); toggleMute(); return; }
   if (hit(L.icons.restart, px, py)) { iconAt.restart = now(); askRestart(); return; }
   if (hit(L.undo, px, py)) { if (undo()) iconAt.undo = now(); return; }
+  if (hit(L.streak, px, py)) { iconAt.streak = now(); ranking = true; rankAt = now(); ghost = null; return; }
   if (G.winner) { if (p && overlayHidden) { overlayHidden = false; winAt = Math.min(winAt, now() - 700); } return; } // 结算图关掉后，点棋盘再打开；还没弹出来时不抢
   // 点一下就落子（鼠标悬停时仍有半透明预览）
   ghost = null;
