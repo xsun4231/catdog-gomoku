@@ -45,6 +45,21 @@ module.exports = function bootMiniGame(api) {
     set(k, v) { attempt(() => api.setStorageSync(k, String(v))); },
   };
 
+  function savedMoves() {
+    const list = attempt(() => JSON.parse(store.get('moves')), null);
+    const ok = Array.isArray(list) && list.length && list.every(m =>
+      Array.isArray(m) && m.length === 2 && m.every(v => Number.isInteger(v) && v >= 0 && v < 15));
+    return ok ? list : undefined;
+  }
+  function savedUndoLeft() {
+    const n = parseInt(store.get('undo-left'), 10);
+    return n >= 0 ? n : undefined;
+  }
+  function saveMoves(moves, winner, state) {
+    store.set('undo-left', state.undoLeft);
+    store.set('moves', JSON.stringify(winner ? [] : moves.map(m => [m[0], m[1]])));
+  }
+
   // ---- 音频 ----
   Sfx.useContext(() => has('createWebAudioContext') ? api.createWebAudioContext() : has('getAudioContext') ? api.getAudioContext() : null);
 
@@ -63,6 +78,7 @@ module.exports = function bootMiniGame(api) {
     : typeof canvas.requestAnimationFrame === 'function' ? fn => canvas.requestAnimationFrame(fn)
       : fn => setTimeout(fn, 16);
 
+  const moves = savedMoves();
   const game = createCatDogGomoku({
     canvas,
     ctx: canvas.getContext('2d'),
@@ -70,6 +86,9 @@ module.exports = function bootMiniGame(api) {
     makeCanvas: () => api.createCanvas(),
     loadImage: (src, done) => { const im = has('createImage') ? api.createImage() : canvas.createImage(); im.onload = done; im.src = src; return im; },
     // 不传 exit：关闭由右上角胶囊按钮负责，所以不画返回键
+    moves,
+    undoLeft: moves ? savedUndoLeft() : undefined,
+    onChange: saveMoves,
     PetArt, Sfx,
   });
 
@@ -83,7 +102,9 @@ module.exports = function bootMiniGame(api) {
 
   // ---- 窗口变化（折叠屏、PC 端拖动窗口）、回到前台 ----
   if (has('onWindowResize')) api.onWindowResize(() => game.layout());
-  if (has('onShow')) api.onShow(() => game.layout());
+  let asleep = false;
+  if (has('onHide')) api.onHide(() => { if (asleep) return; asleep = true; game.suspend(); });
+  if (has('onShow')) api.onShow(() => { if (!asleep) { game.layout(); return; } asleep = false; game.resume(); });
 
   // ---- 转发：只开放右上角菜单里的“转发”，游戏里不主动拉起分享 ----
   attempt(() => { if (has('showShareMenu')) api.showShareMenu({}); });

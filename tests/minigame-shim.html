@@ -33,10 +33,17 @@
     getStorageSync: k => localStorage.getItem('shim-' + platform + '-' + k) || '',
     setStorageSync: (k, v) => localStorage.setItem('shim-' + platform + '-' + k, v),
     vibrateShort() { },
+    createImage() {
+      const im = new Image(), d = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'src');
+      Object.defineProperty(im, 'src', { get() { return d.get.call(im); }, set(v) { d.set.call(im, base + v); } });
+      return im;
+    },
     onTouchStart: listen('pointerdown'), onTouchMove: listen('pointermove'),
     onTouchEnd: listen('pointerup'), onTouchCancel: listen('pointercancel'),
     onWindowResize(fn) { window.addEventListener('resize', fn); },
-    onShow() { }, showShareMenu() { }, onShareAppMessage() { },
+    onShow(fn) { document.addEventListener('visibilitychange', () => { if (!document.hidden) fn(); }); },
+    onHide(fn) { document.addEventListener('visibilitychange', () => { if (document.hidden) fn(); }); },
+    showShareMenu() { }, onShareAppMessage() { },
   };
   const makeAudio = () => new (window.AudioContext || window.webkitAudioContext)();
   if (platform === 'wechat') { api.createWebAudioContext = makeAudio; window.wx = api; }
