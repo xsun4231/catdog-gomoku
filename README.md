@@ -10,6 +10,7 @@
 - `catdog-gomoku.html` / `breeds.html`：浏览器里直接打开的网页版和品种一览
 - `xhs-minitool/`：小红书小工具的页面（`index.html`、`app.js`，其余三个 js 和 `art/` 由打包脚本从根目录复制）
 - `minigame/main.js`：微信 / 抖音小游戏共用的平台适配（画布、触摸、存储、音频、振动、胶囊按钮避让）
+- `art-wechat/`：只给微信版用的美术，同步时盖掉 `art/` 里的同名文件。微信上登记的名字是“萌宠猫狗五子棋”，备案要求截图里的名字和它一致，所以标题图单独一张，由 `python tools/wechat_title.py` 从 `art/title.png` 生成
 - `wechat-minigame/`：微信小游戏工程，用微信开发者工具直接导入这个目录
 - `douyin-minigame/`：抖音小游戏工程，用抖音开发者工具直接导入这个目录
 - `douyin-card/`：抖音兴趣卡工程，`opencard/` 是信息流里的卡片（9×9 快棋），`src/` 是落地页（15×15，接着卡片上那一局）
