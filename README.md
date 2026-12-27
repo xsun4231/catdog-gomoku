@@ -105,4 +105,6 @@ douyin-interact-bridge-cli pack douyin-xiaozhan --out <文件.zip>
 - 平台只收打包好的 MP3，不许运行时合成声音；不许弹窗和自己的静音键，所以重开确认、胜负都画在按钮和棋盘的位置上，连胜只留一行字。
 - 小棋盘只用大棋盘正中的 7×7，棋谱可以原样带进大棋盘接着下。小棋盘每次都从空棋盘开始，不计连胜和难度，白狗最高 4 级；大棋盘没下完的棋存在抖音云存档里。
 - `game-core.js` 的 `P.view` 是给它换排版用的，不传时其他版本的画面不变。抖音原生画布没有 `clip`，传了 `P.view` 就用离屏画布遮罩。
+- 电脑端没有刷到时的小棋盘，只有横屏的 15×15 大棋盘，和手机版共用素材和逻辑，排版在 `tools/xiaozhan/pc/`。打包：`python tools/xiaozhan/build_pc.py <空目录>`，再 `douyin-interact-bridge-cli pack-pc <那个目录> --out <文件.zip>`；`upload-pc` 同时给 `--mobile-package` 和 `--pc-package`，两端才会在同一个作品里。
+- 封面是 `release/xiaozhan-cover.png`（竖版）和 `release/xiaozhan-cover-pc.png`（横版）。
 - 每个作品只能投稿一次，投稿后不能更新。
