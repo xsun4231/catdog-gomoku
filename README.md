@@ -14,6 +14,7 @@
 - `wechat-minigame/`：微信小游戏工程，用微信开发者工具直接导入这个目录
 - `douyin-minigame/`：抖音小游戏工程，用抖音开发者工具直接导入这个目录
 - `douyin-card/`：抖音兴趣卡工程，`opencard/` 是信息流里的卡片（9×9 快棋），`src/` 是落地页（15×15，接着卡片上那一局）
+- `douyin-xiaozhan/`：抖音小站工程，`scenes/feed.js` 是刷到时直接玩的 7×7 小棋盘，`scenes/detail.js` 是点进去的 15×15 大棋盘；`game/`、`art/`、`fonts/` 由脚本生成
 - `tools/douyin/`：兴趣卡的素材、同步、传图和网页试玩脚本
 - `tests/`：小游戏适配层的冒烟测试和浏览器预览页
 - `promo/`：宣传图渲染页
@@ -90,3 +91,20 @@ node tools/douyin/build-preview.mjs        # 在仓库根目录跑，生成 douy
 - 抖音右侧的头像、点赞、分享会盖住卡片右边约 32px，棋盘和按钮已经让开，新加的按钮也不要放在那里。
 - 落地页样式里的 `margin`、`padding`、`border`、`line-height` 要带 `!important` 或者写成行内样式，不然会被抖音端构建清成 0。
 - 本地构建落地页时如果报找不到 `@babel/plugin-proposal-decorators`，用 `pnpm install --config.public-hoist-pattern='@babel/*'` 重装一次。
+
+## 抖音小站
+
+```
+python tools/xiaozhan/build.py                          # 改了游戏、美术或文字后重新生成 game/、art/、fonts/
+node tools/douyin/render_sfx.cjs --xiaozhan             # 只有改了 sfx.js 才需要：重新录 44.1 kHz 的 MP3
+python tools/xiaozhan/build_preview.py <空目录>         # 网页试玩版，抖音的接口换成假的
+douyin-interact-bridge-cli check douyin-xiaozhan
+douyin-interact-bridge-cli pack douyin-xiaozhan --out <文件.zip>
+```
+
+- 平台只收打包好的 MP3，不许运行时合成声音；不许弹窗和自己的静音键，所以重开确认、胜负都画在按钮和棋盘的位置上，连胜只留一行字。
+- 小棋盘只用大棋盘正中的 7×7，棋谱可以原样带进大棋盘接着下。小棋盘每次都从空棋盘开始，不计连胜和难度，白狗最高 4 级；大棋盘没下完的棋存在抖音云存档里。
+- `game-core.js` 的 `P.view` 是给它换排版用的，不传时其他版本的画面不变。抖音原生画布没有 `clip`，传了 `P.view` 就用离屏画布遮罩。
+- 电脑端没有刷到时的小棋盘，只有横屏的 15×15 大棋盘，和手机版共用素材和逻辑，排版在 `tools/xiaozhan/pc/`。打包：`python tools/xiaozhan/build_pc.py <空目录>`，再 `douyin-interact-bridge-cli pack-pc <那个目录> --out <文件.zip>`；`upload-pc` 同时给 `--mobile-package` 和 `--pc-package`，两端才会在同一个作品里。
+- 封面是 `release/xiaozhan-cover.png`（竖版）和 `release/xiaozhan-cover-pc.png`（横版）。
+- 每个作品只能投稿一次，投稿后不能更新。
